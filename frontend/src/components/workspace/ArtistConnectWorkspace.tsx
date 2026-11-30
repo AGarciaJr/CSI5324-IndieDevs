@@ -818,35 +818,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                 setSelectedAppeal(null);
             }
         } catch {
-            // Fallback
-            setAppealsList([
-                {
-                    id: 1,
-                    fanId: 3,
-                    fanUsername: "cosmic_surfer",
-                    banningAdminId: 101,
-                    banningAdminName: "Admin Alex",
-                    reason: "I was banned for alleged spam, but I was just excited about the album drop and my browser lagged sending duplicate comments.",
-                    offendingContent: "some sentence breaking ToS",
-                    reportMaterial: "Report #104: 4 identical messages posted in 8 seconds under Marisol Vega preview.",
-                    aiRecommendation:
-                        "AI ToS Evaluation (ToS §3.2 - Automated Activity): Timestamp analysis confirms sub-second duplicate submission matching network packet retry or client lag. Recommendation: Lift ban; fan account in good standing prior to incident.",
-                    status: "OPEN",
-                },
-                {
-                    id: 2,
-                    fanId: 4,
-                    fanUsername: "beats_by_dre77",
-                    banningAdminId: 102,
-                    banningAdminName: "Admin Garrett",
-                    reason: "I got into a heated debate about audio mixing styles. I got frustrated, but didn't threaten anyone and promise to keep comments respectful.",
-                    offendingContent: "some sentence breaking ToS",
-                    reportMaterial: "Report #112: Aggressive language and insults directed at another commenter regarding audio mastering quality.",
-                    aiRecommendation:
-                        "AI ToS Evaluation (ToS §5.1 - Community Conduct): Language violates civility guidelines. Second infraction. Recommendation: Admin discretion; consider 7-day temporary suspension instead of permanent ban.",
-                    status: "OPEN",
-                },
-            ]);
+            throw new Error("Failed to fetch ban appeals");
         } finally {
             setLoadingAppeals(false);
         }
