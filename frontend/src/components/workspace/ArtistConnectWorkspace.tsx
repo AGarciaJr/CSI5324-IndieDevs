@@ -818,35 +818,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                 setSelectedAppeal(null);
             }
         } catch {
-            // Fallback
-            setAppealsList([
-                {
-                    id: 1,
-                    fanId: 3,
-                    fanUsername: "cosmic_surfer",
-                    banningAdminId: 101,
-                    banningAdminName: "Admin Alex",
-                    reason: "I was banned for alleged spam, but I was just excited about the album drop and my browser lagged sending duplicate comments.",
-                    offendingContent: "some sentence breaking ToS",
-                    reportMaterial: "Report #104: 4 identical messages posted in 8 seconds under Marisol Vega preview.",
-                    aiRecommendation:
-                        "AI ToS Evaluation (ToS §3.2 - Automated Activity): Timestamp analysis confirms sub-second duplicate submission matching network packet retry or client lag. Recommendation: Lift ban; fan account in good standing prior to incident.",
-                    status: "OPEN",
-                },
-                {
-                    id: 2,
-                    fanId: 4,
-                    fanUsername: "beats_by_dre77",
-                    banningAdminId: 102,
-                    banningAdminName: "Admin Garrett",
-                    reason: "I got into a heated debate about audio mixing styles. I got frustrated, but didn't threaten anyone and promise to keep comments respectful.",
-                    offendingContent: "some sentence breaking ToS",
-                    reportMaterial: "Report #112: Aggressive language and insults directed at another commenter regarding audio mastering quality.",
-                    aiRecommendation:
-                        "AI ToS Evaluation (ToS §5.1 - Community Conduct): Language violates civility guidelines. Second infraction. Recommendation: Admin discretion; consider 7-day temporary suspension instead of permanent ban.",
-                    status: "OPEN",
-                },
-            ]);
+            throw new Error("Failed to fetch ban appeals");
         } finally {
             setLoadingAppeals(false);
         }
@@ -915,14 +887,38 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
             }
 
             setNotice(`Success! Artist ID ${artistId} has been suspended.`);
-            const refreshRes = await fetch(`${API_BASE}/api/artists/search?`);
-            if (refreshRes.ok) {
-                setArtistResults(await refreshRes.json());
-            }
+            await refreshArtistDirectory();
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             setError(`Suspension failed: ${msg}`);
         }
+    }
+
+    async function handleUnsuspendArtist(artistId: number) {
+        setError("");
+        setNotice("");
+        if (!confirm("Are you sure you want to reinstate this artist? Their profile will be visible again.")) return;
+
+        try {
+            const res = await fetch(`${API_BASE}/api/moderation/artists/${artistId}/unsuspend`, {
+                method: "PUT",
+            });
+            if (!res.ok) {
+                const text = await res.text();
+                throw new Error(text || "Could not reinstate artist.");
+            }
+
+            setNotice(`Success! Artist ID ${artistId} has been reinstated.`);
+            await refreshArtistDirectory();
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            setError(`Reinstatement failed: ${msg}`);
+        }
+    }
+
+    async function refreshArtistDirectory() {
+        const res = await fetch(`${API_BASE}/api/artists?includeSuspended=true`);
+        if (res.ok) setArtistResults(await res.json());
     }
 
     async function loadApplications() {
@@ -2380,10 +2376,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                     </div>
                                     <button
                                         className="btn-secondary"
-                                        onClick={async () => {
-                                            const res = await fetch(`${API_BASE}/api/artists?includeSuspended=true`);
-                                            if (res.ok) setArtistResults(await res.json());
-                                        }}
+                                        onClick={refreshArtistDirectory}
                                     >
                                         Refresh Directory
                                     </button>
@@ -2401,13 +2394,21 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 {a.suspended && <span className="error pill" style={{ display: "inline-block", marginTop: "8px" }}>SUSPENDED</span>}
                                             </div>
                                             <div className="card-footer" style={{ borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
-                                                <button
-                                                    className="btn-danger full"
-                                                    disabled={a.suspended}
-                                                    onClick={() => handleSuspendArtist(a.id)}
-                                                >
-                                                    {a.suspended ? "Account Suspended" : "Suspend Artist"}
-                                                </button>
+                                                {a.suspended ? (
+                                                    <button
+                                                        className="btn-secondary full"
+                                                        onClick={() => handleUnsuspendArtist(a.id)}
+                                                    >
+                                                        Un-suspend Artist
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        className="btn-danger full"
+                                                        onClick={() => handleSuspendArtist(a.id)}
+                                                    >
+                                                        Suspend Artist
+                                                    </button>
+                                                )}
                                             </div>
                                         </div>
                                     ))}

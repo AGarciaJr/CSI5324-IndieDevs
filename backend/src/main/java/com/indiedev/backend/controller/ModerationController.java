@@ -114,6 +114,20 @@ public class ModerationController {
         return moderationService.suspendArtist(artistId);
     }
 
+    /**
+     * Use Case: Admin - Reinstate (un-suspend) artist account
+     * Toggles the isSuspended flag back to false for a given artist ID.
+     */
+    @PutMapping("/artists/{artistId}/unsuspend")
+    public Artist unsuspendArtist(
+            @PathVariable Long artistId,
+            @RequestHeader(value = "X-User-Id", required = false) Long callerId) {
+        if (callerId != null) {
+            accessControlService.requireRole(callerId, com.indiedev.backend.model.Role.ADMIN);
+        }
+        return moderationService.unsuspendArtist(artistId);
+    }
+
     @GetMapping("/applications/pending")
     public List<ArtistApplication> getPendingApplications(
             @RequestHeader(value = "X-User-Id", required = false) Long callerId) {
