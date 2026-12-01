@@ -153,6 +153,18 @@ public class ModerationService {
     }
 
     /**
+     * Use Case: Admin - Reinstate (un-suspend) artist account
+     * Fetches the artist by ID, clears the suspension flag, and saves to the database.
+     */
+    public Artist unsuspendArtist(Long artistId) {
+        Artist artist = artistRepository.findById(artistId)
+                .orElseThrow(() -> new NoSuchElementException("Artist with ID " + artistId + " not found."));
+
+        artist.setSuspended(false);
+        return artistRepository.save(artist);
+    }
+
+    /**
      * Use Case: Approve and provision Artist application
      */
     public ArtistApplication approveApplication(Long applicationId) {

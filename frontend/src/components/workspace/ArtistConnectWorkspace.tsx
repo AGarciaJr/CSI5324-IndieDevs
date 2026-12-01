@@ -887,14 +887,38 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
             }
 
             setNotice(`Success! Artist ID ${artistId} has been suspended.`);
-            const refreshRes = await fetch(`${API_BASE}/api/artists/search?`);
-            if (refreshRes.ok) {
-                setArtistResults(await refreshRes.json());
-            }
+            await refreshArtistDirectory();
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             setError(`Suspension failed: ${msg}`);
         }
+    }
+
+    async function handleUnsuspendArtist(artistId: number) {
+        setError("");
+        setNotice("");
+        if (!confirm("Are you sure you want to reinstate this artist? Their profile will be visible again.")) return;
+
+        try {
+            const res = await fetch(`${API_BASE}/api/moderation/artists/${artistId}/unsuspend`, {
+                method: "PUT",
+            });
+            if (!res.ok) {
+                const text = await res.text();
+                throw new Error(text || "Could not reinstate artist.");
+            }
+
+            setNotice(`Success! Artist ID ${artistId} has been reinstated.`);
+            await refreshArtistDirectory();
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            setError(`Reinstatement failed: ${msg}`);
+        }
+    }
+
+    async function refreshArtistDirectory() {
+        const res = await fetch(`${API_BASE}/api/artists?includeSuspended=true`);
+        if (res.ok) setArtistResults(await res.json());
     }
 
     async function loadApplications() {
@@ -2352,10 +2376,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                     </div>
                                     <button
                                         className="btn-secondary"
-                                        onClick={async () => {
-                                            const res = await fetch(`${API_BASE}/api/artists?includeSuspended=true`);
-                                            if (res.ok) setArtistResults(await res.json());
-                                        }}
+                                        onClick={refreshArtistDirectory}
                                     >
                                         Refresh Directory
                                     </button>
@@ -2373,13 +2394,21 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 {a.suspended && <span className="error pill" style={{ display: "inline-block", marginTop: "8px" }}>SUSPENDED</span>}
                                             </div>
                                             <div className="card-footer" style={{ borderTop: "1px solid var(--line)", paddingTop: "12px" }}>
-                                                <button
-                                                    className="btn-danger full"
-                                                    disabled={a.suspended}
-                                                    onClick={() => handleSuspendArtist(a.id)}
-                                                >
-                                                    {a.suspended ? "Account Suspended" : "Suspend Artist"}
-                                                </button>
+                                                {a.suspended ? (
+                                                    <button
+                                                        className="btn-secondary full"
+                                                        onClick={() => handleUnsuspendArtist(a.id)}
+                                                    >
+                                                        Un-suspend Artist
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        className="btn-danger full"
+                                                        onClick={() => handleSuspendArtist(a.id)}
+                                                    >
+                                                        Suspend Artist
+                                                    </button>
+                                                )}
                                             </div>
                                         </div>
                                     ))}
