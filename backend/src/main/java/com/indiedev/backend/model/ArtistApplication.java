@@ -24,8 +24,11 @@ public class ArtistApplication {
     @Column(name = "proposed_genre")
     private String proposedGenre;
 
-    @Column(name = "portfolio_links", length = 1000)
+    @Column(columnDefinition = "TEXT")
     private String portfolioLinks;
+
+    @Column(columnDefinition = "TEXT")
+    private String description;
 
     @Column(name = "status", length = 20)
     private String status = "PENDING";
