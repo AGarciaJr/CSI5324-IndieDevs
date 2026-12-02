@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -46,14 +47,15 @@ public class EventService {
 
     @Transactional
     public Event createEvent(Long userId, CreateEventRequest request) {
-        UserAccount artist = accessControlService.requireRole(userId, Role.ARTIST);
-        if (artist.getArtistId() == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Create your artist profile before adding events");
-        }
+        UserAccount artist = accessControlService.requireArtist(userId);
 
         validateEvent(request);
 
         Event event = new Event();
+        if (request.eventType() != null && !request.eventType().isBlank()) {
+            event.setEventType(request.eventType().trim());
+        }
+        event.setImageUrl(request.imageUrl());
         event.setArtistId(artist.getArtistId());
         event.setTitle(request.title().trim());
         event.setDescription(request.description());
@@ -138,6 +140,109 @@ public class EventService {
         existing.setUpdatedAt(LocalDateTime.now());
 
         return eventRepository.save(existing);
+    }
+
+    /**
+     * Update Event as the signed-in artist. The owner and the review status are decided here, not by the request:
+     * drafts can be submitted for review, and a price change sends a published event back to review.
+     */
+    @Transactional
+    public Event updateEvent(Long eventId, Long userId, Event updatedInfo) {
+        Event existing = ownEvent(eventId, userId);
+        if (existing.getStatus() == EventStatus.REMOVED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This event was removed by a moderator and cannot be edited");
+        }
+        validateEventInput(updatedInfo);
+        boolean dateChanged = existing.getStartsAt() == null
+                || !updatedInfo.getStartsAt().truncatedTo(ChronoUnit.MINUTES)
+                        .equals(existing.getStartsAt().truncatedTo(ChronoUnit.MINUTES));
+        if (dateChanged && !updatedInfo.getStartsAt().isAfter(LocalDateTime.now())) {
+            throw new IllegalArgumentException("Event date must be in the future");
+        }
+        if (updatedInfo.getTitle().trim().length() > 120 || updatedInfo.getDescription().length() > 2000) {
+            throw new IllegalArgumentException("Titles can be at most 120 characters and descriptions at most 2000");
+        }
+        if (updatedInfo.getLocation() == null || updatedInfo.getLocation().isBlank()) {
+            throw new IllegalArgumentException("Location or virtual link is required");
+        }
+        if (updatedInfo.isVirtual() && !isLink(updatedInfo.getLocation())) {
+            throw new IllegalArgumentException("Virtual events need an http(s) link as the location");
+        }
+        if (updatedInfo.getCapacity() == null || updatedInfo.getCapacity() <= 0) {
+            throw new IllegalArgumentException("Capacity must be greater than zero");
+        }
+        String image = updatedInfo.getImageUrl();
+        if (image != null && !image.isBlank() && !isLink(image)) {
+            throw new IllegalArgumentException("The flyer must be an http(s) link");
+        }
+        for (TicketTier tier : updatedInfo.getTicketTiers()) {
+            if (tier.getName() == null || tier.getName().isBlank() || tier.getPrice() == null || tier.getPrice().signum() < 0) {
+                throw new IllegalArgumentException("Each ticket tier needs a name and a price of zero or more");
+            }
+        }
+
+        updatedInfo.setArtistId(existing.getArtistId());
+        EventStatus status = existing.getStatus();
+        if (status == EventStatus.DRAFT && updatedInfo.getStatus() != EventStatus.DRAFT) {
+            status = EventStatus.PENDING_APPROVAL;
+        } else if (status == EventStatus.PUBLISHED && pricesChanged(existing, updatedInfo)) {
+            status = EventStatus.PENDING_APPROVAL;
+        }
+        updatedInfo.setStatus(status);
+        return updateEvent(eventId, updatedInfo);
+    }
+
+    private boolean pricesChanged(Event existing, Event updated) {
+        return !updated.getTicketTiers().isEmpty() && !tierKeys(existing).equals(tierKeys(updated));
+    }
+
+    private List<String> tierKeys(Event event) {
+        return event.getTicketTiers().stream()
+                .map(t -> t.getName().trim() + "=" + t.getPrice().stripTrailingZeros().toPlainString())
+                .sorted().toList();
+    }
+
+    private boolean isLink(String value) {
+        return value.trim().matches("(?i)^https?://\\S+$");
+    }
+
+    private Event ownEvent(Long eventId, Long userId) {
+        UserAccount artist = accessControlService.requireArtist(userId);
+        Event event = getEventById(eventId);
+        if (!artist.getArtistId().equals(event.getArtistId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only manage your own events");
+        }
+        return event;
+    }
+
+    // Only published events are public. The owner and admins also see drafts and pending or removed events.
+    private boolean canView(Event event, Long viewerId) {
+        return event.getStatus() == EventStatus.PUBLISHED || accessControlService.viewer(viewerId)
+                .filter(v -> v.getRole() == Role.ADMIN
+                        || (v.getRole() == Role.ARTIST && event.getArtistId().equals(v.getArtistId())))
+                .isPresent();
+    }
+
+    public List<Event> getAllEvents(Long viewerId) {
+        return getAllEvents().stream().filter(e -> canView(e, viewerId)).toList();
+    }
+
+    public List<Event> getEventsByArtist(Long artistId, Long viewerId) {
+        return getEventsByArtist(artistId).stream().filter(e -> canView(e, viewerId)).toList();
+    }
+
+    public Event getEventById(Long eventId, Long viewerId) {
+        Event event = getEventById(eventId);
+        if (!canView(event, viewerId)) {
+            throw new NoSuchElementException("Event with ID " + eventId + " not found.");
+        }
+        return event;
+    }
+
+    @Transactional
+    public void deleteEvent(Long eventId, Long userId) {
+        ownEvent(eventId, userId);
+        deleteEvent(eventId);
     }
 
     public void deleteEvent(Long eventId) {

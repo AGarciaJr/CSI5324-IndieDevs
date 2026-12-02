@@ -18,5 +18,7 @@ public record CreateEventRequest(
         boolean virtual,
         @NotNull(message = "Capacity is required") @Positive(message = "Capacity must be greater than zero") Integer capacity,
         @NotEmpty(message = "At least one ticket tier is required") List<@Valid TicketTierRequest> ticketTiers,
-        boolean saveAsDraft) {
+        boolean saveAsDraft,
+        @Size(max = 60) String eventType,
+        @Pattern(regexp = "(?i)^$|^https?://\\S+$", message = "The flyer must be an http(s) link") String imageUrl) {
 }
