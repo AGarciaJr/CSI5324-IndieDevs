@@ -4,20 +4,55 @@
 
 package com.indiedev.backend.service;
 
+import com.indiedev.backend.model.Artist;
 import com.indiedev.backend.model.Role;
 import com.indiedev.backend.model.UserAccount;
+import com.indiedev.backend.repository.ArtistRepository;
 import com.indiedev.backend.repository.UserAccountRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Optional;
+
 @Service
 public class AccessControlService {
 
     private final UserAccountRepository userAccountRepository;
+    private final ArtistRepository artistRepository;
 
-    public AccessControlService(UserAccountRepository userAccountRepository) {
+    public AccessControlService(UserAccountRepository userAccountRepository, ArtistRepository artistRepository) {
         this.userAccountRepository = userAccountRepository;
+        this.artistRepository = artistRepository;
+    }
+
+    // An active artist account whose public profile exists and is not suspended
+    public UserAccount requireArtist(Long userId) {
+        UserAccount account = requireRole(userId, Role.ARTIST);
+        if (account.getArtistId() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Create your artist profile first");
+        }
+        Artist artist = artistRepository.findById(account.getArtistId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Create your artist profile first"));
+        if (artist.isSuspended()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This artist profile is suspended");
+        }
+        return account;
+    }
+
+    // An artist acting on their own profile
+    public UserAccount requireArtistOwner(Long userId, Long artistId) {
+        UserAccount account = requireArtist(userId);
+        if (!account.getArtistId().equals(artistId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only manage your own artist profile");
+        }
+        return account;
+    }
+
+    // The viewer of a public page: empty for guests and unknown or inactive accounts
+    public Optional<UserAccount> viewer(Long userId) {
+        return userId == null ? Optional.empty()
+                : userAccountRepository.findById(userId).filter(UserAccount::isActive);
     }
 
     public UserAccount requireRole(Long userId, Role requiredRole) {

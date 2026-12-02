@@ -4,14 +4,17 @@
 
 package com.indiedev.backend.service;
 
+import com.indiedev.backend.dto.ArtistDtos.ArtistProfileUpdate;
 import com.indiedev.backend.dto.ArtistSearchCriteria;
 import com.indiedev.backend.dto.ArtistSearchResult;
 import com.indiedev.backend.model.Artist;
 import com.indiedev.backend.model.Role;
 import com.indiedev.backend.model.UserAccount;
 import com.indiedev.backend.repository.ArtistRepository;
+import com.indiedev.backend.repository.UserAccountRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Comparator;
@@ -25,14 +28,42 @@ public class ArtistService {
     private static final double KM_PER_DEGREE_LATITUDE = 111.32;
 
     private final ArtistRepository artistRepository;
+    private final UserAccountRepository userAccountRepository;
     private final AccessControlService accessControlService;
 
-    public ArtistService(ArtistRepository artistRepository, AccessControlService accessControlService) {
+    public ArtistService(ArtistRepository artistRepository, UserAccountRepository userAccountRepository,
+                         AccessControlService accessControlService) {
         this.artistRepository = artistRepository;
+        this.userAccountRepository = userAccountRepository;
         this.accessControlService = accessControlService;
     }
 
-    public Artist saveArtist(Artist artist) {
+    public Artist saveArtist(Long adminId, Artist artist) {
+        accessControlService.requireRole(adminId, Role.ADMIN);
+        return artistRepository.save(artist);
+    }
+
+    public Artist getOwnProfile(Long userId) {
+        return getArtistById(accessControlService.requireArtist(userId).getArtistId());
+    }
+
+    @Transactional
+    public Artist updateProfile(Long userId, Long artistId, ArtistProfileUpdate update) {
+        UserAccount account = accessControlService.requireArtistOwner(userId, artistId);
+        Artist artist = getArtistById(artistId);
+        String location = update.location().trim();
+        if (!location.equalsIgnoreCase(artist.getLocation())) {
+            // The saved coordinates describe the old place, so nearby searches must stop using them
+            artist.setLatitude(null);
+            artist.setLongitude(null);
+        }
+        artist.setName(update.name().trim());
+        artist.setGenre(update.genre().trim());
+        artist.setLocation(location);
+        artist.setBio(update.bio() == null ? "" : update.bio().trim());
+        artist.setTags(update.tags() == null ? "" : update.tags().trim());
+        account.setDisplayName(artist.getName());
+        userAccountRepository.save(account);
         return artistRepository.save(artist);
     }
 
