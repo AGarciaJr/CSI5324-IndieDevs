@@ -17,6 +17,8 @@ public class PostFile {
 
     private Long postId;
 
+    private String name;
+
     private String type;
 
     @Column(columnDefinition = "LONGTEXT")

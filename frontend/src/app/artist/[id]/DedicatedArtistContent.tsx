@@ -6,7 +6,8 @@ import { Artist } from "../../../types/artist";
 import { fetchArtistById } from "../../../lib/artists";
 import { ArtistProfileView } from "../../../components/artist/ArtistProfileView";
 import { useAuth } from "../../../context/AuthContext";
-import { getActorHomePage } from "../../../lib/auth";
+import { getActorHomePage, getBackendAccountId } from "../../../lib/auth";
+import { FanCommunityProvider } from "../../../components/fan-community";
 
 export default function DedicatedArtistContent({ id }: { id: string }) {
     const { currentUser } = useAuth();
@@ -130,11 +131,16 @@ export default function DedicatedArtistContent({ id }: { id: string }) {
                     </div>
                 ) : (
                     <div className="panel" style={{ padding: "32px" }}>
-                        <ArtistProfileView
-                            artist={artist}
-                            isModal={false}
-                            onTriggerLogin={(msg) => setLoginMessage(msg)}
-                        />
+                        <FanCommunityProvider
+                            accountId={currentUser ? getBackendAccountId(currentUser) : 0}
+                            role={currentUser ? currentUser.role : "Guest"}
+                        >
+                            <ArtistProfileView
+                                artist={artist}
+                                isModal={false}
+                                onTriggerLogin={(msg) => setLoginMessage(msg)}
+                            />
+                        </FanCommunityProvider>
                     </div>
                 )}
             </main>

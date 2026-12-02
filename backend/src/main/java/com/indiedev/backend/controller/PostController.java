@@ -1,22 +1,31 @@
-/* The api for creating and retrieving posts of any type
+/* The api for creating and retrieving posts of any type, and for monitoring their comments
  */
 
 package com.indiedev.backend.controller;
 
+import com.indiedev.backend.dto.ArtistDtos.PostUpdate;
+import com.indiedev.backend.dto.ArtistDtos.PostView;
 import com.indiedev.backend.dto.CommentResponse;
 import com.indiedev.backend.dto.ManageCommentRequest;
 import com.indiedev.backend.model.*;
 import com.indiedev.backend.service.PostService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @CrossOrigin(origins = "http://localhost:3000")
 @RestController
 @RequestMapping("/api/posts")
 public class PostController {
+
+    public record CommentBody(String content) {
+    }
+
+    public record BlockRequest(Long userId, String reason) {
+    }
 
     private final PostService postService;
 
@@ -27,93 +36,115 @@ public class PostController {
     @PostMapping
     public PostWrapper savePost(
             @RequestBody PostWrapper postWrapper,
-            @RequestHeader(value = "X-User-Id", required = false) Long userId) {
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
         return postService.savePost(postWrapper, userId);
+    }
+
+    @PutMapping("/{postId}")
+    public PostView updatePost(
+            @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
+            @RequestBody PostUpdate update) {
+        return postService.updatePost(postId, userId, update);
+    }
+
+    @DeleteMapping("/{postId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deletePost(
+            @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        postService.deletePost(postId, userId);
     }
 
     // Get posts by criteria
     @GetMapping
-    public List<Post> getAllPosts() {
-        return postService.getAllPosts();
+    public List<Post> getAllPosts(@RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getAllPosts(userId);
     }
 
     @GetMapping(path = "/byuserid/{posterId}")
-    public List<Post> getAllPostsByUser(@PathVariable Long posterId) {
-        return postService.getAllPostsByUser(posterId);
+    public List<Post> getAllPostsByUser(
+            @PathVariable Long posterId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getAllPostsByUser(posterId, userId);
+    }
+
+    // The posts shown on an artist's profile, with their files
+    @GetMapping(path = "/artist/{artistId}")
+    public List<PostView> getArtistFeed(
+            @PathVariable Long artistId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getArtistFeed(artistId, userId);
     }
 
     @GetMapping(path = "/bypostid/{postId}")
-    public Post getPostById(@PathVariable Long postId) {
-        return postService.getPostById(postId);
+    public Post getPostById(
+            @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getPostById(postId, userId);
     }
 
     // Get files by criteria
     @GetMapping(path = "/files")
-    public List<PostFile> getAllFiles() {
-        return postService.getAllFiles();
+    public List<PostFile> getAllFiles(@RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getAllFiles(userId);
     }
 
     @GetMapping(path = "/files/bypostid/{postId}")
-    public List<PostFile> getFilesByPostId(@PathVariable Long postId) {
-        return postService.getFilesByPostId(postId);
+    public List<PostFile> getFilesByPostId(
+            @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getFilesByPostId(postId, userId);
     }
 
     @GetMapping(path = "/files/byfileid/{fileId}")
-    public PostFile getFileById(@PathVariable Long fileId) {
-        return postService.getFileById(fileId);
+    public PostFile getFileById(
+            @PathVariable Long fileId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getFileById(fileId, userId);
     }
 
     // Get comments for a post
     @GetMapping("/{postId}/comments")
     public List<Comment> getComments(
             @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
             @RequestParam(required = false, defaultValue = "false") boolean includeHidden) {
-        return postService.getCommentsForPost(postId, includeHidden);
+        return postService.getCommentsForPost(postId, userId, includeHidden);
     }
 
-    // Add comment to artwork/post
-    @PostMapping(path = "/{postId}/comments", consumes = {org.springframework.http.MediaType.ALL_VALUE})
+    // Add comment to artwork/post, as JSON {"content": "..."} or as plain text
+    @PostMapping(path = "/{postId}/comments", consumes = MediaType.APPLICATION_JSON_VALUE)
     public CommentResponse commentOnArtwork(
             @PathVariable Long postId,
-            @RequestParam(required = false) Long fanId,
-            @RequestParam(required = false) Long artistId,
-            @RequestParam(required = false, defaultValue = "General") String genre,
-            @RequestParam(required = false) String authorName,
-            @RequestParam(required = false) String authorRole,
-            @RequestBody(required = false) String rawBody) {
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
+            @RequestBody CommentBody body) {
+        return addComment(postId, userId, body.content());
+    }
 
-        String contentText = "";
-        if (rawBody != null) {
-            String trimmed = rawBody.trim();
-            if (trimmed.startsWith("{") && trimmed.contains("\"content\"")) {
-                int start = trimmed.indexOf("\"content\"");
-                int colon = trimmed.indexOf(":", start);
-                int firstQuote = trimmed.indexOf("\"", colon);
-                int secondQuote = trimmed.indexOf("\"", firstQuote + 1);
-                if (firstQuote != -1 && secondQuote != -1) {
-                    contentText = trimmed.substring(firstQuote + 1, secondQuote);
-                } else {
-                    contentText = trimmed;
-                }
-            } else {
-                contentText = trimmed;
-            }
-        }
+    @PostMapping(path = "/{postId}/comments", consumes = MediaType.TEXT_PLAIN_VALUE)
+    public CommentResponse commentOnArtworkAsText(
+            @PathVariable Long postId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
+            @RequestBody(required = false) String content) {
+        return addComment(postId, userId, content);
+    }
 
-        Comment comment = postService.addComment(postId, fanId, artistId, genre, contentText, authorName, authorRole);
+    private CommentResponse addComment(Long postId, Long userId, String content) {
+        Comment comment = postService.addComment(postId, userId, content);
 
         CommentResponse res = new CommentResponse();
         res.setId(comment.getId());
         res.setPostId(postId);
-        res.setFanId(fanId);
-        res.setArtistId(artistId);
-        res.setAuthorId(fanId);
+        res.setFanId(comment.getAuthorId());
+        res.setArtistId(postService.artistIdForPost(postId));
+        res.setAuthorId(comment.getAuthorId());
         res.setAuthorName(comment.getAuthorName());
         res.setAuthorRole(comment.getAuthorRole());
         res.setContent(comment.getContent());
         res.setInteractionType("COMMENT");
         res.setWeight(3.0);
-        res.setGenre(genre);
+        res.setGenre(postService.genreOf(postId));
         res.setHidden(comment.isHidden());
         res.setVisibilityStatus(comment.getVisibilityStatus());
         res.setCreatedAt(comment.getCreatedAt());
@@ -126,8 +157,9 @@ public class PostController {
     public Comment hideComment(
             @PathVariable(required = false) Long postId,
             @PathVariable Long commentId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
             @RequestParam(required = false, defaultValue = "true") boolean hidden) {
-        return postService.hideComment(commentId, hidden);
+        return postService.hideComment(postId, commentId, userId, hidden);
     }
 
     // Monitor / Manage comment (hide, report, and/or block user)
@@ -135,32 +167,33 @@ public class PostController {
     public Comment manageComment(
             @PathVariable Long postId,
             @PathVariable Long commentId,
-            @RequestHeader(value = "X-User-Id", required = false) Long callerId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long callerId,
             @RequestBody ManageCommentRequest request) {
-        return postService.manageComment(commentId, callerId, request);
+        return postService.manageComment(postId, commentId, callerId, request);
     }
 
     // Blocked users management for artists
     @GetMapping("/artists/{artistId}/blocked-users")
-    public List<BlockedUser> getBlockedUsers(@PathVariable Long artistId) {
-        return postService.getBlockedUsers(artistId);
+    public List<BlockedUser> getBlockedUsers(
+            @PathVariable Long artistId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return postService.getBlockedUsers(artistId, userId);
     }
 
     @PostMapping("/artists/{artistId}/blocked-users")
     public BlockedUser blockUser(
             @PathVariable Long artistId,
-            @RequestBody Map<String, Object> payload) {
-        Long userId = Long.valueOf(payload.get("userId").toString());
-        String userName = payload.get("userName") != null ? payload.get("userName").toString() : "User #" + userId;
-        String reason = payload.get("reason") != null ? payload.get("reason").toString() : "Blocked by artist";
-        return postService.blockUser(artistId, userId, userName, reason);
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long callerId,
+            @RequestBody BlockRequest request) {
+        return postService.blockUser(artistId, callerId, request.userId(), request.reason());
     }
 
     @DeleteMapping("/artists/{artistId}/blocked-users/{userId}")
     public ResponseEntity<Void> unblockUser(
             @PathVariable Long artistId,
+            @RequestHeader(name = CurrentUser.HEADER, required = false) Long callerId,
             @PathVariable Long userId) {
-        postService.unblockUser(artistId, userId);
+        postService.unblockUser(artistId, callerId, userId);
         return ResponseEntity.ok().build();
     }
 }

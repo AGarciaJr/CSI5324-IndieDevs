@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
+@org.springframework.core.annotation.Order(1)
 @Profile("!test")
 public class DatabaseSeeder implements ApplicationRunner {
 
@@ -120,7 +121,7 @@ public class DatabaseSeeder implements ApplicationRunner {
 
         // 8. Ban Appeals (fan_id -> fans/user_accounts 7 & 8; banning_admin_id -> admins 13 & 14)
         jdbc.execute("""
-            INSERT INTO ban_appeal_repository (id, fan_id, fan_username, banning_admin_id, banning_admin_name, reason, offending_content, report_material, ai_recommendation, status, created_at) VALUES
+            INSERT INTO ban_appeals (id, fan_id, fan_username, banning_admin_id, banning_admin_name, reason, offending_content, report_material, ai_recommendation, status, created_at) VALUES
                 (1, 7, 'cosmic_surfer', 13, 'Admin Alex',
                  'I was banned for alleged spam, but I was just excited about the album drop and my browser lagged sending duplicate comments. I love this community and apologize for the glitch.',
                  'some sentence breaking ToS',

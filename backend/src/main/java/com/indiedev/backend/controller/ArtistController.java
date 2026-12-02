@@ -2,10 +2,12 @@
 
 package com.indiedev.backend.controller;
 
+import com.indiedev.backend.dto.ArtistDtos.ArtistProfileUpdate;
 import com.indiedev.backend.dto.ArtistSearchCriteria;
 import com.indiedev.backend.dto.ArtistSearchResult;
 import com.indiedev.backend.model.Artist;
 import com.indiedev.backend.service.ArtistService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,9 +23,24 @@ public class ArtistController {
         this.artistService = artistService;
     }
 
+    // Profiles are provisioned by admins; artists edit their own with the PUT below
     @PostMapping
-    public Artist saveArtist(@RequestBody Artist artist) {
-        return artistService.saveArtist(artist);
+    public Artist saveArtist(@RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
+                             @RequestBody Artist artist) {
+        return artistService.saveArtist(userId, artist);
+    }
+
+    // The signed-in artist's own profile
+    @GetMapping(path = "/me")
+    public Artist getMyProfile(@RequestHeader(name = CurrentUser.HEADER, required = false) Long userId) {
+        return artistService.getOwnProfile(userId);
+    }
+
+    @PutMapping(path = "/{artistId}")
+    public Artist updateProfile(@PathVariable Long artistId,
+                                @RequestHeader(name = CurrentUser.HEADER, required = false) Long userId,
+                                @Valid @RequestBody ArtistProfileUpdate update) {
+        return artistService.updateProfile(userId, artistId, update);
     }
 
     @GetMapping
