@@ -22,6 +22,9 @@ public class UserAccount {
     @Column(nullable = false, unique = true)
     private String username;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String passwordHash;
+
     private String displayName;
 
     @Enumerated(EnumType.STRING)

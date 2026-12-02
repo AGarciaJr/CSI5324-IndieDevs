@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@CrossOrigin(origins = "http://localhost:3000")
+@CrossOrigin(origins = "http://localhost:3000", allowCredentials = "true")
 @RestController
 @RequestMapping("/api/posts")
 public class PostController {
@@ -153,6 +153,20 @@ public class PostController {
     }
 
     // Hide or unhide comment
+    @PutMapping("/{postId}/comments/{commentId}")
+    public Comment updateComment(@PathVariable Long postId, @PathVariable Long commentId,
+                                 @RequestHeader(name = CurrentUser.HEADER, required = false) Long callerId,
+                                 @RequestBody CommentBody update) {
+        return postService.updateOwnComment(postId, commentId, callerId, update.content());
+    }
+
+    @DeleteMapping("/{postId}/comments/{commentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteComment(@PathVariable Long postId, @PathVariable Long commentId,
+                              @RequestHeader(name = CurrentUser.HEADER, required = false) Long callerId) {
+        postService.deleteOwnComment(postId, commentId, callerId);
+    }
+
     @PutMapping(path = {"/{postId}/comments/{commentId}/hide", "/comments/{commentId}/hide"})
     public Comment hideComment(
             @PathVariable(required = false) Long postId,

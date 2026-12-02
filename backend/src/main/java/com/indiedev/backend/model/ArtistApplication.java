@@ -18,6 +18,8 @@ public class ArtistApplication {
     @Column(name = "fan_id")
     private Long fanId;
 
+    private Long artistAccountId;
+
     @Column(name = "applicant_name")
     private String applicantName;
 

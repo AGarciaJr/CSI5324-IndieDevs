@@ -18,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
-@CrossOrigin(origins = "http://localhost:3000")
+@CrossOrigin(origins = "http://localhost:3000", allowCredentials = "true")
 @RestController
 @RequestMapping("/api/conversations")
 public class ConversationController {
@@ -52,7 +52,7 @@ public class ConversationController {
         if (conversation == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found");
         }
-        if (caller.getRole() != Role.ADMIN && !caller.getId().equals(conversation.getUser1Id())
+        if (!caller.getId().equals(conversation.getUser1Id())
                 && !caller.getId().equals(conversation.getUser2Id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not part of this conversation");
         }
@@ -64,7 +64,7 @@ public class ConversationController {
             @PathVariable Long userId,
             @RequestHeader(value = "X-User-Id", required = false) Long callerId) {
         if (!member(callerId).getId().equals(userId)) {
-            accessControlService.requireRole(callerId, Role.ADMIN);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only view your conversations");
         }
         return conversationService.getConversationsForUser(userId);
     }

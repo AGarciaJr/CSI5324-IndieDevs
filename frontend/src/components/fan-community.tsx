@@ -1,4 +1,5 @@
 "use client";
+import { apiFetch } from "../lib/auth";
 import Link from "next/link";
 import Image from "next/image";
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -62,7 +63,7 @@ class ApiError extends Error {
     constructor(message: string, public fields: Record<string, string> = {}) { super(message); }
 }
 async function request<T>(id: number, path: string, options: RequestInit = {}): Promise<T> {
-    const response = await fetch(API + path, { ...options, signal: options.signal || AbortSignal.timeout(10000), headers: { "Content-Type": "application/json", "X-User-Id": String(id), ...options.headers } });
+    const response = await apiFetch(API + path, { ...options, signal: options.signal || AbortSignal.timeout(10000), headers: { "Content-Type": "application/json", "X-User-Id": String(id), ...options.headers } });
     if (!response.ok) {
         const problem = await response.json().catch(() => ({}));
         throw new ApiError(problem.detail || `Request failed (${response.status}). Please try again.`, problem.errors);

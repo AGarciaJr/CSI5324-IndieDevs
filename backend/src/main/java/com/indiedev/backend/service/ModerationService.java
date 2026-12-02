@@ -8,6 +8,8 @@ import com.indiedev.backend.model.Artist;
 import com.indiedev.backend.repository.ArtistRepository;
 import com.indiedev.backend.model.ArtistApplication;
 import com.indiedev.backend.repository.ArtistApplicationRepository;
+import com.indiedev.backend.repository.UserAccountRepository;
+import com.indiedev.backend.model.AccountStatus;
 
 
 import org.springframework.stereotype.Service;
@@ -25,6 +27,7 @@ public class ModerationService {
     private final BanAppealRepository banAppealRepository;
     private final ArtistRepository artistRepository;
     private final ArtistApplicationRepository applicationRepository;
+    private final UserAccountRepository accounts;
 
     public List<ArtistApplication> getPendingApplications() {
         return applicationRepository.findByStatus("PENDING");
@@ -38,11 +41,13 @@ public class ModerationService {
     }
 
     public ModerationService(FanRepository fanRepository, BanAppealRepository banAppealRepository,
-                             ArtistRepository artistRepository, ArtistApplicationRepository applicationRepository) {
+                             ArtistRepository artistRepository, ArtistApplicationRepository applicationRepository,
+                             UserAccountRepository accounts) {
         this.fanRepository = fanRepository;
         this.banAppealRepository = banAppealRepository;
         this.artistRepository = artistRepository;
         this.applicationRepository = applicationRepository;
+        this.accounts = accounts;
     }
 
     public Fan getFanById(Long fanId) {
@@ -109,6 +114,7 @@ public class ModerationService {
             fanRepository.save(fan);
         });
 
+        accounts.findById(appeal.getFanId()).ifPresent(account -> account.setStatus(AccountStatus.ACTIVE));
         return savedAppeal;
     }
 
@@ -149,6 +155,7 @@ public class ModerationService {
                 .orElseThrow(() -> new NoSuchElementException("Artist with ID " + artistId + " not found."));
 
         artist.setSuspended(true);
+        accounts.findByArtistId(artistId).forEach(account -> account.setStatus(AccountStatus.SUSPENDED));
         return artistRepository.save(artist);
     }
 
@@ -161,6 +168,9 @@ public class ModerationService {
                 .orElseThrow(() -> new NoSuchElementException("Artist with ID " + artistId + " not found."));
 
         artist.setSuspended(false);
+        accounts.findByArtistId(artistId).stream()
+                .filter(account -> account.getStatus() == AccountStatus.SUSPENDED)
+                .forEach(account -> account.setStatus(AccountStatus.ACTIVE));
         return artistRepository.save(artist);
     }
 
@@ -172,6 +182,9 @@ public class ModerationService {
                 .orElseThrow(() -> new NoSuchElementException("Application not found."));
 
         app.setStatus("APPROVED");
+        if (app.getArtistAccountId() != null) {
+            return applicationRepository.save(app);
+        }
 
         // Main Flow Step 5: Provision the new Artist record
         Artist newArtist = new Artist();
