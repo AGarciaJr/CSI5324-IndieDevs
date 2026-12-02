@@ -3,7 +3,7 @@
 import React, { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Role, MOCK_USERS, getActorHomePage } from "../../lib/auth";
+import { Role, getActorHomePage } from "../../lib/auth";
 import { useAuth } from "../../context/AuthContext";
 
 const MEMBER_ROLES: Role[] = ["Fan", "Artist"];
@@ -18,7 +18,7 @@ export default function LoginPage() {
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
 
-    function handleSubmit(e: FormEvent) {
+    async function handleSubmit(e: FormEvent) {
         e.preventDefault();
         setError("");
         setNotice("");
@@ -28,18 +28,7 @@ export default function LoginPage() {
             return;
         }
 
-        const trimmed = username.trim().toLowerCase();
-        // Check if user is attempting admin access on the member screen
-        const isAdminAttempt = MOCK_USERS.some(
-            (u) => u.role === "Admin" && (u.email === trimmed || u.username === trimmed || u.name.toLowerCase() === trimmed || trimmed === "admin")
-        );
-
-        if (isAdminAttempt) {
-            setError("Administrative accounts cannot sign in on the user login screen. Please navigate to /admin to access the administrative portal.");
-            return;
-        }
-
-        const result = login(username, password, selectedRole);
+        const result = await login(username, password, selectedRole);
         if (result.success) {
             setNotice(`Logged in as ${username}! Redirecting to ${getActorHomePage(selectedRole)}…`);
             setTimeout(() => {

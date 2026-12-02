@@ -4,7 +4,7 @@ import React, { useState, Suspense, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../context/AuthContext";
-import { registerFanUser, submitArtistApplication } from "../../lib/auth";
+import { registerAccount } from "../../lib/auth";
 
 const ART_TAG_SUGGESTIONS = [
     "Street Art / Graffiti",
@@ -34,7 +34,7 @@ const GENRE_SUGGESTIONS = [
 function RegisterContent({ initialTab }: { initialTab?: "fan" | "artist" }) {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const { loginAsPersona, currentUser } = useAuth();
+    const { login, currentUser } = useAuth();
 
     const paramTab = searchParams?.get("tab") === "artist" ? "artist" : "fan";
     const defaultTab = initialTab || paramTab;
@@ -112,16 +112,18 @@ function RegisterContent({ initialTab }: { initialTab?: "fan" | "artist" }) {
 
         try {
             setSubmitting(true);
-            const newFanPersona = registerFanUser({
+            const newFanPersona = await registerAccount({
+                role: "Fan",
                 name: fanName,
                 email: fanEmail,
                 password: fanPassword,
                 location: fanLocation,
                 bio: fanBio,
-                interests: fanInterests,
+                interests: fanInterests.join(", "),
             });
 
-            loginAsPersona(newFanPersona);
+            const signedIn = await login(fanEmail, fanPassword, "Fan");
+            if (!signedIn.success) throw new Error(signedIn.error);
             setSuccessNotice(`Account created successfully! Welcome to ArtistConnect, ${newFanPersona.name}. Redirecting to your Fan workspace...`);
 
             setTimeout(() => {
@@ -166,33 +168,30 @@ function RegisterContent({ initialTab }: { initialTab?: "fan" | "artist" }) {
 
         try {
             setSubmitting(true);
-            const result = await submitArtistApplication({
+            await registerAccount({
+                role: "Artist",
                 name: artistName,
                 email: artistEmail,
-                proposedGenre,
+                genre: proposedGenre,
                 location: artistLocation,
                 portfolioLinks,
-                description: `${applicationStatement.trim()}${artistBio.trim() ? " | Bio: " + artistBio.trim() : ""}`,
+                bio: `${applicationStatement.trim()}${artistBio.trim() ? " | Bio: " + artistBio.trim() : ""}`,
                 password: artistPassword,
             });
 
-            if (result.success) {
-                setSubmittedApplication({
-                    applicantName: artistName,
-                    proposedGenre,
-                    portfolioLinks,
-                    description: applicationStatement,
-                    submittedAt: new Date().toLocaleDateString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                    }),
-                });
-            } else {
-                setError(result.error || "Failed to submit artist application.");
-            }
+            setSubmittedApplication({
+                applicantName: artistName,
+                proposedGenre,
+                portfolioLinks,
+                description: applicationStatement,
+                submittedAt: new Date().toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                }),
+            });
         } catch (err: unknown) {
             setError(`Submission error: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
@@ -593,7 +592,7 @@ function RegisterContent({ initialTab }: { initialTab?: "fan" | "artist" }) {
                                     Thank You, {submittedApplication.applicantName}!
                                 </h2>
                                 <p style={{ fontSize: "14px", color: "var(--muted)", maxWidth: "480px", margin: "0 auto", lineHeight: 1.5 }}>
-                                    Your creator application has been submitted to the ArtistConnect Administration Verification queue. Our curation team will review your portfolio links and statement.
+                                    Your Artist account is ready to use. An administrator will review your portfolio links and statement separately.
                                 </p>
                             </div>
 
@@ -630,17 +629,13 @@ function RegisterContent({ initialTab }: { initialTab?: "fan" | "artist" }) {
                             </div>
 
                             <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                                <button
-                                    type="button"
+                                <Link
+                                    href="/login"
                                     className="primary"
-                                    onClick={() => {
-                                        setActiveTab("fan");
-                                        setSubmittedApplication(null);
-                                    }}
                                     style={{ flex: 1, padding: "10px 14px", fontSize: "13px", textAlign: "center" }}
                                 >
-                                    Create a Fan Account While You Wait →
-                                </button>
+                                    Sign In as an Artist →
+                                </Link>
                                 <Link
                                     href="/"
                                     className="btn-secondary"

@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
+import { apiFetch } from "../../lib/auth";
 import React, { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { Artist, ArtistEvent, ArtistPost } from "../../types/artist";
@@ -156,7 +157,7 @@ export function ArtistProfileView({
         }));
 
         if (nextLiked) {
-            if (!isOwner) fetch(
+            if (!isOwner) apiFetch(
                 `${API_BASE}/api/recommendations/interactions?fanId=${backendAccountId}&artistId=${artist.id}&interactionType=LIKE`,
                 { method: "POST" }
             ).catch(() => {});
@@ -193,6 +194,32 @@ export function ArtistProfileView({
         } else if (onNavigateTab) {
             onNavigateTab("Messages");
         }
+    }
+
+    function editOwnComment(postId: string, comment: CommentItem) {
+        const content = window.prompt("Edit your comment", comment.text);
+        if (content === null || content === comment.text) return;
+        void run(async () => {
+            const saved = await apiRequest<PostComment>(backendAccountId, `/api/posts/${postId}/comments/${comment.id}`, {
+                method: "PUT",
+                body: JSON.stringify({ content }),
+            });
+            setPostComments(previous => ({
+                ...previous,
+                [postId]: (previous[postId] || []).map(item => item.id === comment.id ? toCommentItem(saved) : item),
+            }));
+        }, "Comment updated.");
+    }
+
+    function deleteOwnComment(postId: string, commentId: string) {
+        if (!window.confirm("Delete your comment?")) return;
+        void run(async () => {
+            await apiRequest(backendAccountId, `/api/posts/${postId}/comments/${commentId}`, { method: "DELETE" });
+            setPostComments(previous => ({
+                ...previous,
+                [postId]: (previous[postId] || []).filter(item => item.id !== commentId),
+            }));
+        }, "Comment deleted.");
     }
 
     function markHidden(postId: string, commentId: string, hidden: boolean) {
@@ -1229,6 +1256,12 @@ export function ArtistProfileView({
                                                                     </button>
                                                                 )}
 
+                                                                {backendAccountId > 0 && c.authorId === backendAccountId && currentUser?.role !== "Admin" && (
+                                                                    <>
+                                                                        <button type="button" onClick={() => editOwnComment(p.id, c)}>Edit</button>
+                                                                        <button type="button" onClick={() => deleteOwnComment(p.id, c.id)}>Delete</button>
+                                                                    </>
+                                                                )}
                                                                 {/* Monitor Comments Options for Artist */}
                                                                 {(isOwner || currentUser?.role === "Admin") && (
                                                                     <>

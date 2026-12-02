@@ -1,3 +1,4 @@
+import { apiFetch } from "./auth";
 import { ArtistPost } from "../types/artist";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -10,7 +11,7 @@ export async function apiRequest<T>(accountId: number, path: string, options: Re
 
     let res: Response;
     try {
-        res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+        res = await apiFetch(`${API_BASE}${path}`, { ...options, headers });
     } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") throw err;
         throw new Error("Could not reach the server. Your changes have not been saved. Please try again.");

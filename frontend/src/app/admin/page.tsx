@@ -4,6 +4,45 @@ import React, { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useAuth } from "../../context/AuthContext";
 import { ArtistConnectWorkspace } from "../../components/workspace/ArtistConnectWorkspace";
+import { registerAccount } from "../../lib/auth";
+
+function AdminRegistration() {
+    const [message, setMessage] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    async function submit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const fields = new FormData(form);
+        setBusy(true);
+        setMessage("");
+        try {
+            await registerAccount({
+                role: "Admin",
+                name: String(fields.get("name")),
+                email: String(fields.get("email")),
+                password: String(fields.get("password")),
+            });
+            form.reset();
+            setMessage("Administrator account created.");
+        } catch (error) {
+            setMessage(error instanceof Error ? error.message : "Could not create the account.");
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return <details className="panel">
+        <summary>Create administrator account</summary>
+        <form onSubmit={submit}>
+            <label>Name <input name="name" required maxLength={80} /></label>
+            <label>Email <input name="email" type="email" required maxLength={254} /></label>
+            <label>Password <input name="password" type="password" required minLength={8} maxLength={128} autoComplete="new-password" /></label>
+            <button type="submit" className="primary" disabled={busy}>Create account</button>
+            {message && <p role="status">{message}</p>}
+        </form>
+    </details>;
+}
 
 export default function AdminPage() {
     const { currentUser, isInitialized, login } = useAuth();
@@ -22,7 +61,10 @@ export default function AdminPage() {
 
     // 1. Authenticated as Admin -> Render Admin Workspace
     if (currentUser && currentUser.role === "Admin") {
-        return <ArtistConnectWorkspace currentPath="/admin" />;
+        return <>
+            <ArtistConnectWorkspace currentPath="/admin" />
+            <AdminRegistration />
+        </>;
     }
 
     // 2. Authenticated as Fan or Artist -> Strict 403 Forbidden (No role bypass)
@@ -70,7 +112,7 @@ export default function AdminPage() {
     }
 
     // 3. Unauthenticated -> Native Admin Login Screen on /admin route
-    function handleAdminSubmit(e: FormEvent) {
+    async function handleAdminSubmit(e: FormEvent) {
         e.preventDefault();
         setError("");
         setNotice("");
@@ -80,7 +122,7 @@ export default function AdminPage() {
             return;
         }
 
-        const result = login(username, password, "Admin");
+        const result = await login(username, password, "Admin");
         if (result.success) {
             setNotice(`Authenticated as Administrator ${username}! Loading moderation console…`);
         } else {

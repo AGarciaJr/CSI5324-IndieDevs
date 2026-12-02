@@ -1,5 +1,6 @@
 "use client";
 
+import { apiFetch } from "../../lib/auth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -17,6 +18,7 @@ import { ArtistProfileView } from "../artist/ArtistProfileView";
 import { TicketTierEditor } from "../artist/TicketTierEditor";
 import { apiRequest, errorMessage } from "../../lib/artistApi";
 import { TicketTier } from "../../types/artist";
+import { RegisteredAccounts } from "./RegisteredAccounts";
 
 type Artist = {
     id: number;
@@ -116,20 +118,6 @@ type RecommendationData = {
     }[];
 };
 
-const sampleArtists: Artist[] = [
-    { id: 1, name: "Luna Park", genre: "Indie Folk", location: "Austin, TX", bio: "Intimate acoustic melodies and story-driven songwriting rooted in the Texas Hill Country.", tags: "Music, Indie Folk, Acoustic, Songwriter, Austin" },
-    { id: 2, name: "The Riverbeds", genre: "Indie Rock", location: "Nashville, TN", bio: "Gritty guitars, driving drums, and energetic rock anthems from East Nashville.", tags: "Music, Rock, Indie Rock, Nashville, Band" },
-    { id: 3, name: "Marisol Vega", genre: "Latin Pop", location: "Miami, FL", bio: "Sun-soaked Latin rhythms blended with modern electronic synths and soulful bilingual vocals.", tags: "Music, Latin Pop, Electronic, Dance, Miami" },
-    { id: 4, name: "Northside Brass", genre: "Jazz", location: "Chicago, IL", bio: "Classic Chicago brass quintet fusing traditional jazz standards with modern improv.", tags: "Music, Jazz, Brass, Chicago, Improv" },
-    { id: 5, name: "The Juniper Collective", genre: "Indie Folk", location: "Waco, TX", bio: "Harmonies, banjos, and campfire ballads created by a community of Central Texas artists.", tags: "Music, Indie Folk, Banjo, Harmony, Texas" },
-    { id: 6, name: "Miles Bennett", genre: "Jazz", location: "Austin, TX", bio: "Neo-soul saxophone player and producer creating smooth late-night soundscapes.", tags: "Music, Jazz, Neo-Soul, Saxophone, Chill" },
-    { id: 7, name: "Amara Studio", genre: "Visual Art", location: "Dallas, TX", bio: "Abstract oil painter and digital illustrator capturing organic shapes and urban textures.", tags: "Visual Media, Fine Art, Oil Painting, Illustration, Dallas" },
-    { id: 8, name: "Sage & Sound", genre: "Alternative", location: "Portland, OR", bio: "Ethereal dreampop and indie-electronic textures for introspective listeners.", tags: "Mixed-Media, Audio-Visual, Dreampop, Ambient, Electronic" },
-    { id: 9, name: "William Waweru", genre: "Indie Folk", location: "Waco, TX", bio: "Acoustic storytelling, heartfelt guitar work, and community-driven indie sessions.", tags: "Music, Acoustic, Singer, Storyteller, Live Sessions" },
-    { id: 10, name: "Mateo Cruz", genre: "Street Art", location: "Austin, TX", bio: "Large-scale urban murals, aerosol spray typography, and stencil graffiti blending street culture with gallery fine art.", tags: "Street Art / Graffiti, Murals, Spray Art, Urban Stencils, Austin" },
-    { id: 11, name: "Kora Lin", genre: "Digital Art", location: "San Francisco, CA", bio: "Futuristic cyberpunk 3D motion graphics, procedural generative animations, and interactive shader art.", tags: "Digital Art, 3D Render, Motion Graphics, Generative Art" },
-    { id: 12, name: "Elena Rostova", genre: "Photography", location: "New York, NY", bio: "Medium format film photography, street documentary portraiture, and architectural chiaroscuro.", tags: "Photography, Film Photography, 35mm, Documentary, Black & White" },
-];
 
 const emptyEventForm = (): Partial<EventItem> => ({
     eventType: "Concert",
@@ -180,7 +168,7 @@ export function ArtistConnectWorkspace({ currentPath, initialFlashLogin, guestRo
 
 interface InnerWorkspaceProps {
     currentUser: UserPersona | null;
-    login: (username: string, password?: string, requiredRole?: Role) => { success: boolean; error?: string };
+    login: (username: string, password?: string, requiredRole?: Role) => Promise<{ success: boolean; error?: string }>;
     logout: () => void;
     currentPath?: string;
     initialFlashLogin?: boolean;
@@ -220,7 +208,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setShowLoginModal(true);
     }
 
-    function handleModalLogin(e: FormEvent) {
+    async function handleModalLogin(e: FormEvent) {
         e.preventDefault();
         setModalError("");
         setModalNotice("");
@@ -230,7 +218,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
             return;
         }
 
-        const result = login(modalUsername.trim(), modalPassword, modalRole);
+        const result = await login(modalUsername.trim(), modalPassword, modalRole);
         if (result.success) {
             setModalNotice(`Signed in as ${modalUsername}! Redirecting…`);
             setTimeout(() => {
@@ -253,11 +241,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
 
     // Discover Tab State
     const [criteria, setCriteria] = useState({ name: "", genre: "", location: "" });
-    const [artistResults, setArtistResults] = useState<Artist[]>(sampleArtists);
+    const [artistResults, setArtistResults] = useState<Artist[]>([]);
+    const [directory, setDirectory] = useState<Artist[]>([]);
     const [busySearch, setBusySearch] = useState(false);
     const [searched, setSearched] = useState(false);
     const [selectedTag, setSelectedTag] = useState<string>("All Tags");
-    const source = "api";
     const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
 
     const ARTIST_TAG_FILTERS = [
@@ -273,11 +261,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     function handleTagFilter(tag: string) {
         setSelectedTag(tag);
         if (tag === "All Tags") {
-            setArtistResults(sampleArtists);
+            setArtistResults(directory);
             setSearched(false);
             return;
         }
-        const filtered = sampleArtists.filter((a) => {
+        const filtered = directory.filter((a) => {
             const t = (a.tags || "").toLowerCase();
             const g = (a.genre || "").toLowerCase();
             const query = tag.toLowerCase();
@@ -441,11 +429,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     useEffect(() => {
         const timer = setTimeout(() => {
             if (currentUser?.role === "Fan") {
-                if (["Manage Events", "Ban Appeals", "Report Queue", "Artist Directory", "Verifications", "Make a post"].includes(tab)) {
+                if (["Manage Events", "Ban Appeals", "Report Queue", "Artist Directory", "Registered Users", "Verifications", "Make a post"].includes(tab)) {
                     setTab("Recommendations");
                 }
             } else if (currentUser?.role === "Artist") {
-                if (["Ban Appeals", "Report Queue", "Artist Directory", "Verifications"].includes(tab)) {
+                if (["Ban Appeals", "Report Queue", "Artist Directory", "Registered Users", "Verifications"].includes(tab)) {
                     setTab("Artist Home");
                 }
             } else if (currentUser?.role === "Admin") {
@@ -508,7 +496,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
             loadDiscoverArtists();
         } else if (tab === "Artist Directory" && currentUser?.role === "Admin") {
             const controller = new AbortController();
-            fetch(`${API_BASE}/api/artists?includeSuspended=true`, { signal: controller.signal })
+            apiFetch(`${API_BASE}/api/artists?includeSuspended=true`, { signal: controller.signal })
                 .then(async (response) => {
                     if (!response.ok) throw new Error();
                     setArtistResults(await response.json());
@@ -518,7 +506,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                 });
             return () => controller.abort();
         }
-    }, [tab, currentUser, source]);
+    }, [tab, currentUser]);
 
     // Load pending applications when on Verifications tab (Admin)
     useEffect(() => {
@@ -534,27 +522,13 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setLoadingRecs(true);
         setError("");
         try {
-            const res = await fetch(`${API_BASE}/api/recommendations/fan/${fanId}`);
+            const res = await apiFetch(`${API_BASE}/api/recommendations/fan/${fanId}`);
             if (!res.ok) throw new Error("Failed to load recommendations");
             const data: RecommendationData = await res.json();
             setRecommendationData(data);
         } catch {
-            // Fallback if recommendations service is unavailable
-            setRecommendationData({
-                hasInteractions: fanId === 1,
-                message:
-                    fanId === 1
-                        ? "Personalized recommendations computed from your platform interactions."
-                        : "Welcome! You haven't interacted with any artists yet.",
-                genreAffinityScores: fanId === 1 ? { "Indie Folk": 75.0, Jazz: 25.0 } : {},
-                recommendations: sampleArtists.map((a, i) => ({
-                    artist: a,
-                    matchPercentage: 95 - i * 4,
-                    matchingGenres: [a.genre],
-                    reason: `Matched based on ${a.genre} affinity.`,
-                    latentFeatureSummary: `Latent profile: [${a.genre} Affinity: High]`,
-                })),
-            });
+            setRecommendationData(null);
+            setError("Could not load recommendations. Please try again.");
         } finally {
             setLoadingRecs(false);
         }
@@ -563,7 +537,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     async function recordFanInteraction(artistId: number, type: string) {
         if (!currentUser || currentUser.role !== "Fan") return;
         try {
-            await fetch(
+            await apiFetch(
                 `${API_BASE}/api/recommendations/interactions?fanId=${backendAccountId}&artistId=${artistId}&interactionType=${type}`,
                 {
                     method: "POST",
@@ -578,7 +552,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     async function clearFanInteractions() {
         if (!currentUser || currentUser.role !== "Fan") return;
         try {
-            await fetch(`${API_BASE}/api/recommendations/interactions/fan/${backendAccountId}`, {
+            await apiFetch(`${API_BASE}/api/recommendations/interactions/fan/${backendAccountId}`, {
                 method: "DELETE",
             });
             setNotice("Interaction history cleared! You are now experiencing the New Fan (cold-start) view.");
@@ -746,7 +720,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                 appealsViewMode === "eligible"
                     ? `${API_BASE}/api/moderation/appeals/open?adminId=${effectiveUser.id}`
                     : `${API_BASE}/api/moderation/appeals`;
-            const res = await fetch(url);
+            const res = await apiFetch(url);
             if (!res.ok) throw new Error("Failed to fetch ban appeals");
             const data: BanAppeal[] = await res.json();
             setAppealsList(data);
@@ -766,7 +740,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setError("");
         setNotice("");
         try {
-            const res = await fetch(
+            const res = await apiFetch(
                 `${API_BASE}/api/moderation/appeals/${appealId}/unban?adminId=${effectiveUser.id}&notes=${encodeURIComponent(adminNotes || "Reviewed and approved by admin.")}`,
                 {
                     method: "POST",
@@ -790,7 +764,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setError("");
         setNotice("");
         try {
-            const res = await fetch(
+            const res = await apiFetch(
                 `${API_BASE}/api/moderation/appeals/${appealId}/invalidate?adminId=${effectiveUser.id}&notes=${encodeURIComponent(adminNotes || "Marked invalid per policy.")}`,
                 {
                     method: "POST",
@@ -816,7 +790,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         if (!confirm("Are you sure you want to suspend this artist? This will hide their profile.")) return;
 
         try {
-            const res = await fetch(`${API_BASE}/api/moderation/artists/${artistId}/suspend`, {
+            const res = await apiFetch(`${API_BASE}/api/moderation/artists/${artistId}/suspend`, {
                 method: "PUT",
             });
             if (!res.ok) {
@@ -838,7 +812,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         if (!confirm("Are you sure you want to reinstate this artist? Their profile will be visible again.")) return;
 
         try {
-            const res = await fetch(`${API_BASE}/api/moderation/artists/${artistId}/unsuspend`, {
+            const res = await apiFetch(`${API_BASE}/api/moderation/artists/${artistId}/unsuspend`, {
                 method: "PUT",
             });
             if (!res.ok) {
@@ -855,7 +829,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     }
 
     async function refreshArtistDirectory() {
-        const res = await fetch(`${API_BASE}/api/artists?includeSuspended=true`);
+        const res = await apiFetch(`${API_BASE}/api/artists?includeSuspended=true`);
         if (res.ok) setArtistResults(await res.json());
     }
 
@@ -863,23 +837,9 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setLoadingApps(true);
         setError("");
         try {
-            const res = await fetch(`${API_BASE}/api/moderation/applications/pending`);
-            let list: ArtistApplication[] = [];
-            if (res.ok) {
-                list = await res.json();
-            }
-            if (typeof window !== "undefined") {
-                const local = localStorage.getItem("artistconnect-pending-applications");
-                if (local) {
-                    try {
-                        const localApps: ArtistApplication[] = JSON.parse(local);
-                        const seen = new Set(list.map((a) => a.id));
-                        localApps.forEach((a) => {
-                            if (!seen.has(a.id)) list.push(a);
-                        });
-                    } catch {}
-                }
-            }
+            const res = await apiFetch(`${API_BASE}/api/moderation/applications/pending`);
+            if (!res.ok) throw new Error("Could not load verification applications.");
+            const list: ArtistApplication[] = await res.json();
             setApplicationsList(list);
         } catch {
             setApplicationsList([]);
@@ -892,7 +852,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setError("");
         setNotice("");
         try {
-            const res = await fetch(`${API_BASE}/api/moderation/applications/${appId}/approve`, { method: "PUT" });
+            const res = await apiFetch(`${API_BASE}/api/moderation/applications/${appId}/approve`, { method: "PUT" });
             if (!res.ok) throw new Error("Failed to approve application");
             setNotice(`Success! ${applicantName} has been verified and their Artist profile is provisioned.`);
             loadApplications();
@@ -906,7 +866,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setNotice("");
         if (!confirm(`Are you sure you want to reject ${applicantName}'s application?`)) return;
         try {
-            const res = await fetch(`${API_BASE}/api/moderation/applications/${appId}/reject`, { method: "PUT" });
+            const res = await apiFetch(`${API_BASE}/api/moderation/applications/${appId}/reject`, { method: "PUT" });
             if (!res.ok) throw new Error("Failed to reject application");
             setNotice(`Application for ${applicantName} marked as REJECTED.`);
             loadApplications();
@@ -916,12 +876,13 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     }
 
     async function loadDiscoverArtists() {
-        if (source !== "api") return;
         setBusySearch(true);
         try {
-            const res = await fetch(`${API_BASE}/api/artists`);
+            const res = await apiFetch(`${API_BASE}/api/artists`);
             if (res.ok) {
-                setArtistResults(await res.json());
+                const artists: Artist[] = await res.json();
+                setDirectory(artists);
+                setArtistResults(artists);
                 setSearched(false);
             }
         } catch {
@@ -937,48 +898,59 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     async function handleSearch(e: FormEvent) {
         e.preventDefault();
         setError("");
-        if (!Object.values(criteria).some((v) => v.trim())) {
-            setError("Enter a name, genre, or location to search.");
+        const fields = new FormData(e.currentTarget as HTMLFormElement);
+        const radius = String(fields.get("radiusKm") ?? "");
+        const lat = String(fields.get("lat") ?? "");
+        const lng = String(fields.get("lng") ?? "");
+        if (!radius && (lat || lng)) {
+            setError("Enter a distance in kilometers to search from those coordinates.");
+            return;
+        }
+        if (radius && Boolean(lat) !== Boolean(lng)) {
+            setError("Enter both latitude and longitude, or leave both blank to use your saved location.");
+            return;
+        }
+        if (!radius && !Object.values(criteria).some((v) => v.trim())) {
+            setError("Enter a name, genre, location, or distance to search.");
             return;
         }
         setBusySearch(true);
         try {
-            if (source === "api") {
-                const params = new URLSearchParams(
-                    Object.entries(criteria)
-                        .filter(([, v]) => v.trim())
-                        .map(([k, v]) => [k, v.trim()])
-                );
-                const url = currentUser?.role === "Fan" ? `${API_BASE}/api/artists/search?${params}` : `${API_BASE}/api/artists`;
-                const headers: Record<string, string> = {};
-                if (backendAccountId > 0) headers["X-User-Id"] = String(backendAccountId);
-                const res = await fetch(url, { headers });
-                if (!res.ok) throw new Error();
-                const found: Artist[] = await res.json();
-                setArtistResults(
-                    currentUser?.role === "Fan"
-                        ? found
-                        : found.filter((a) =>
-                              Object.entries(criteria).every(
-                                  ([key, value]) =>
-                                      !value.trim() ||
-                                      String(a[key as keyof Artist])
-                                          .toLowerCase()
-                                          .includes(value.trim().toLowerCase())
-                              )
-                          )
-                );
-            } else {
-                const filtered = sampleArtists.filter((a) =>
-                    Object.entries(criteria).every(
-                        ([k, v]) => !v.trim() || String(a[k as keyof Artist]).toLowerCase().includes(v.trim().toLowerCase())
-                    )
-                );
-                setArtistResults(filtered);
+            const params = new URLSearchParams(
+                Object.entries(criteria)
+                    .filter(([, v]) => v.trim())
+                    .map(([k, v]) => [k, v.trim()])
+            );
+            if (radius) params.set("radiusKm", radius);
+            if (lat && lng) {
+                params.set("lat", lat);
+                params.set("lng", lng);
             }
+            const url = currentUser?.role === "Fan" ? `${API_BASE}/api/artists/search?${params}` : `${API_BASE}/api/artists`;
+            const headers: Record<string, string> = {};
+            if (backendAccountId > 0) headers["X-User-Id"] = String(backendAccountId);
+            const res = await apiFetch(url, { headers });
+            if (!res.ok) {
+                const problem = await res.json().catch(() => null);
+                throw new Error(problem?.detail || "Could not search for artists. Please try again.");
+            }
+            const found: Artist[] = await res.json();
+            setArtistResults(
+                currentUser?.role === "Fan"
+                    ? found
+                    : found.filter((a) =>
+                          Object.entries(criteria).every(
+                              ([key, value]) =>
+                                  !value.trim() ||
+                                  String(a[key as keyof Artist])
+                                      .toLowerCase()
+                                      .includes(value.trim().toLowerCase())
+                          )
+                      )
+            );
             setSearched(true);
-        } catch {
-            setError("Search service unavailable. Ensure backend is running at localhost:8080.");
+        } catch (err) {
+            setError(errorMessage(err));
         } finally {
             setBusySearch(false);
         }
@@ -1119,7 +1091,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         }
         setIsSearchingRecipients(true);
         try {
-            const res = await fetch(`${API_BASE}/api/conversations/recipients?query=${encodeURIComponent(query)}`);
+            const res = await apiFetch(`${API_BASE}/api/conversations/recipients?query=${encodeURIComponent(query)}`);
             if (res.ok) {
                 const results: RecipientOption[] = await res.json();
                 setRecipientOptions(results);
@@ -1178,38 +1150,16 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    function handleViewProfileFromComment(user: { name: string; id?: number; role?: string }) {
-        if (currentUser?.role === "Artist") {
-            void showMemberToArtist(user);
-            return;
-        }
-        if (user.role === "Artist" || sampleArtists.some((a) => a.name.toLowerCase() === user.name.toLowerCase())) {
-            const found = sampleArtists.find(
-                (a) => a.name.toLowerCase() === user.name.toLowerCase() || (user.id && a.id === user.id)
-            );
-            if (found) {
-                setSelectedArtist(found);
-                return;
-            }
-        }
-        setTab("Fan Profile");
+    function handleViewProfileFromComment(user: { name: string; id?: number }) {
+        void showMemberToArtist(user);
     }
 
     function handleViewProfileFromChat(conv: BackendConversation) {
-        const peerName = conv.user1Id === backendAccountId ? conv.user2Name : conv.user1Name;
-        const peerId = conv.user1Id === backendAccountId ? conv.user2Id : conv.user1Id;
-        if (currentUser?.role === "Artist") {
-            void showMemberToArtist({ name: peerName, id: peerId });
-            return;
-        }
-        const foundArtist = sampleArtists.find(
-            (a) => a.name.toLowerCase() === peerName.toLowerCase() || a.id === peerId
-        );
-        if (foundArtist) {
-            setSelectedArtist(foundArtist);
-        } else {
-            setTab("Fan Profile");
-        }
+        const mine = conv.user1Id === backendAccountId;
+        void showMemberToArtist({
+            name: mine ? conv.user2Name : conv.user1Name,
+            id: mine ? conv.user2Id : conv.user1Id,
+        });
     }
 
     const navItems = isGuest
@@ -1241,6 +1191,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         : [
               { label: "Ban Appeals", icon: "", tabName: "Ban Appeals" },
               { label: "Artist Directory", icon: "", tabName: "Artist Directory" },
+              { label: "Registered Users", icon: "", tabName: "Registered Users" },
               { label: "Verifications", icon: "", tabName: "Verifications" },
               { label: "Report Queue", icon: "", tabName: "Report Queue" },
           ];
@@ -1644,6 +1595,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                             </div>
                         )}
                         {!isGuest && currentUser?.role === "Admin" && tab === "Report Queue" && <AdminReportsPanel />}
+                        {currentUser?.role === "Admin" && tab === "Registered Users" && <RegisteredAccounts accountId={backendAccountId} />}
 
                         {/* TAB: RECOMMENDATIONS (USE CASE: RECEIVE RECOMMENDATION) */}
                         {tab === "Recommendations" && (
@@ -2441,6 +2393,12 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 onChange={(e) => setCriteria({ ...criteria, location: e.target.value })}
                                             />
                                         </label>
+                                        {currentUser?.role === "Fan" && <>
+                                            <label>Distance (km)<input name="radiusKm" type="number" min="0.1" max="500" step="any" /></label>
+                                            <label>Latitude<input name="lat" type="number" min="-90" max="90" step="any" /></label>
+                                            <label>Longitude<input name="lng" type="number" min="-180" max="180" step="any" /></label>
+                                            <small>Leave coordinates blank to use your saved location, if available.</small>
+                                        </>}
                                         <button className="primary" disabled={busySearch}>
                                             {busySearch ? "Searching…" : "Search artists ↗"}
                                         </button>
@@ -2513,7 +2471,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 <h3>{a.name}</h3>
                                                 <p>{a.genre}</p>
                                                 <div className="card-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                                    <span>{a.location}</span>
+                                                    <span>{a.location}{a.distanceKm != null && ` · ${a.distanceKm.toFixed(1)} km away`}</span>
                                                     <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                                                         <Link
                                                             href={`/artist/${a.id}`}

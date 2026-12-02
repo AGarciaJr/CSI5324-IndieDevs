@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@CrossOrigin(origins = "http://localhost:3000")
+@CrossOrigin(origins = "http://localhost:3000", allowCredentials = "true")
 @RestController
 @RequestMapping("/api/moderation")
 public class ModerationController {
@@ -51,7 +51,7 @@ public class ModerationController {
         if (callerId != null) {
             accessControlService.requireRole(callerId, com.indiedev.backend.model.Role.ADMIN);
         }
-        return moderationService.getOpenAppealsForAdmin(adminId);
+        return moderationService.getOpenAppealsForAdmin(callerId != null ? callerId : adminId);
     }
 
     /**
@@ -81,7 +81,7 @@ public class ModerationController {
         if (callerId != null) {
             accessControlService.requireRole(callerId, com.indiedev.backend.model.Role.ADMIN);
         }
-        return moderationService.unbanFan(id, adminId, notes);
+        return moderationService.unbanFan(id, callerId != null ? callerId : adminId, notes);
     }
 
     /**
@@ -97,7 +97,7 @@ public class ModerationController {
         if (callerId != null) {
             accessControlService.requireRole(callerId, com.indiedev.backend.model.Role.ADMIN);
         }
-        return moderationService.markAppealInvalid(id, adminId, notes);
+        return moderationService.markAppealInvalid(id, callerId != null ? callerId : adminId, notes);
     }
 
     /**

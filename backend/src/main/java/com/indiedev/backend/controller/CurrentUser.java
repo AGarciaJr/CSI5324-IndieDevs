@@ -1,8 +1,6 @@
 package com.indiedev.backend.controller;
 
-/* Until login is built, clients identify the acting account with this request header.
- * Role checks happen in AccessControlService using this id.
- */
+/* The session filter replaces this header with the authenticated account ID. */
 public final class CurrentUser {
 
     public static final String HEADER = "X-User-Id";

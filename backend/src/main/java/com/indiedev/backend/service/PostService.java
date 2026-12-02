@@ -319,9 +319,35 @@ public class PostService {
     public List<Comment> getCommentsForPost(Long postId, Long viewerId, boolean includeHidden) {
         Post post = getPostById(postId, viewerId);
         if (includeHidden && canModerate(post, viewerId)) {
-            return commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
+            return commentRepository.findByPostIdOrderByCreatedAtAsc(postId).stream()
+                    .filter(comment -> !"DELETED".equals(comment.getVisibilityStatus())).toList();
         }
         return commentRepository.findByPostIdAndHiddenFalseOrderByCreatedAtAsc(postId);
+    }
+
+    public Comment updateOwnComment(Long postId, Long commentId, Long callerId, String content) {
+        Comment comment = ownComment(postId, commentId, callerId);
+        if (content == null || content.isBlank() || content.strip().length() > MAX_COMMENT) {
+            throw fail(HttpStatus.BAD_REQUEST, "Enter a comment between 1 and " + MAX_COMMENT + " characters");
+        }
+        comment.setContent(content.strip());
+        return commentRepository.save(comment);
+    }
+
+    public void deleteOwnComment(Long postId, Long commentId, Long callerId) {
+        Comment comment = ownComment(postId, commentId, callerId);
+        comment.setHidden(true);
+        comment.setVisibilityStatus("DELETED");
+        commentRepository.save(comment);
+    }
+
+    private Comment ownComment(Long postId, Long commentId, Long callerId) {
+        accessControlService.requireAnyRole(callerId, Role.FAN, Role.ARTIST);
+        Comment comment = comment(postId, commentId);
+        if (!callerId.equals(comment.getAuthorId())) {
+            throw fail(HttpStatus.FORBIDDEN, "You can only edit or delete your own comments");
+        }
+        return comment;
     }
 
     private boolean canModerate(Post post, Long viewerId) {
@@ -387,6 +413,7 @@ public class PostService {
     private Comment comment(Long postId, Long commentId) {
         return commentRepository.findById(commentId)
                 .filter(c -> postId == null || c.getPostId().equals(postId))
+                .filter(c -> !"DELETED".equals(c.getVisibilityStatus()))
                 .orElseThrow(() -> fail(HttpStatus.NOT_FOUND, "Comment not found"));
     }
 
