@@ -51,6 +51,7 @@ class PostControllerTest {
 
     private static final long FAN_ID = 1L;      // Nicholas Nolen (Fan)
     private static final long ARTIST_ID = 2L;   // Luna Park (Artist)
+    private static final long ARTIST_PROFILE_ID = 1L; // The profile account 2 owns
     private static final long SECOND_FAN = 5L;  // Second Fan
 
     @BeforeEach
@@ -192,7 +193,6 @@ class PostControllerTest {
         Post savedPost = postRepository.save(post);
 
         long dummyPostId = savedPost.getId();
-        String genre = "Indie Rock";
         String content = "This artwork is absolutely stunning! Love the composition.";
 
         // Base state assertion: Guarantee no comments exist for this fan yet
@@ -201,9 +201,7 @@ class PostControllerTest {
 
         // Act & Assert (HTTP Layer)
         mockMvc.perform(post("/api/posts/" + dummyPostId + "/comments")
-                        .param("fanId", String.valueOf(SECOND_FAN))
-                        .param("artistId", String.valueOf(ARTIST_ID))
-                        .param("genre", genre)
+                        .header("X-User-Id", SECOND_FAN)
                         .content(content)
                         .contentType(MediaType.TEXT_PLAIN))
                 .andExpect(status().isOk())
@@ -212,7 +210,8 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.weight").value(3.0)) // Validates the @PrePersist weighting rule
                 .andExpect(jsonPath("$.postId").value(dummyPostId))
                 .andExpect(jsonPath("$.fanId").value(SECOND_FAN))
-                .andExpect(jsonPath("$.artistId").value(ARTIST_ID));
+                .andExpect(jsonPath("$.genre").value("Indie Folk"))
+                .andExpect(jsonPath("$.artistId").value(ARTIST_PROFILE_ID));
 
         // Assert (Database Layer)
         assertEquals(1, interactionRepository.count());
@@ -263,6 +262,7 @@ class PostControllerTest {
 
         // 2. Hide comment via PUT hide endpoint
         mockMvc.perform(put("/api/posts/" + savedPost.getId() + "/comments/" + savedComment.getId() + "/hide")
+                        .header("X-User-Id", ARTIST_ID)
                         .param("hidden", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.hidden").value(true))
@@ -274,7 +274,8 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.length()").value(0));
 
         // 4. Verify comment is retained in database and accessible when includeHidden=true (audit log)
-        mockMvc.perform(get("/api/posts/" + savedPost.getId() + "/comments").param("includeHidden", "true"))
+        mockMvc.perform(get("/api/posts/" + savedPost.getId() + "/comments")
+                        .header("X-User-Id", ARTIST_ID).param("includeHidden", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].hidden").value(true))
@@ -318,12 +319,11 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.hidden").value(true));
 
         // Verify user is recorded in blocked users repository
-        assertThat(blockedUserRepository.existsByArtistIdAndBlockedUserId(ARTIST_ID, SECOND_FAN)).isTrue();
+        assertThat(blockedUserRepository.existsByArtistIdAndBlockedUserId(ARTIST_PROFILE_ID, SECOND_FAN)).isTrue();
 
         // Verify blocked user cannot post new comments to this artist's posts (403 Forbidden)
         mockMvc.perform(post("/api/posts/" + savedPost.getId() + "/comments")
-                        .param("fanId", String.valueOf(SECOND_FAN))
-                        .param("artistId", String.valueOf(ARTIST_ID))
+                        .header("X-User-Id", SECOND_FAN)
                         .content("Trying to comment again after block")
                         .contentType(MediaType.TEXT_PLAIN))
                 .andExpect(status().isForbidden());

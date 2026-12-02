@@ -13,8 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDateTime;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -37,7 +36,9 @@ class EventControllerTest {
         eventRepository.deleteAll();
 
         Event event = new Event();
-        event.setArtistId(101L);
+        event.setArtistId(1L); // Luna Park, owned by account 2
+        event.setStatus(com.indiedev.backend.model.EventStatus.PUBLISHED);
+        event.setCapacity(100);
         event.setEventType("Concert");
         event.setTitle("Spring Showcase");
         event.setDescription("Original Showcase description.");
@@ -54,18 +55,20 @@ class EventControllerTest {
     void testUpdateEventEndpointSuccess() throws Exception {
         String jsonPayload = """
                 {
-                    "artistId": 101,
+                    "artistId": 1,
                     "eventType": "Concert & Festival",
                     "title": "Spring Showcase Revamped",
                     "description": "Updated description with full band lineup.",
-                    "eventDate": "2026-11-20T20:00:00",
+                    "eventDate": "%s",
                     "location": "The Grand Arena",
+                    "capacity": 150,
                     "imageUrl": "https://example.com/revamped.png",
                     "reviewedAcknowledgment": true
                 }
-                """;
+                """.formatted(LocalDateTime.now().plusDays(9).withNano(0));
 
         mockMvc.perform(put("/api/events/" + existingEvent.getId())
+                        .header("X-User-Id", 2)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonPayload))
                 .andDo(print())
@@ -77,34 +80,36 @@ class EventControllerTest {
 
     @Test
     @DisplayName("PUT /api/events/{id} - Rejects update without review acknowledgment")
-    void testUpdateEventWithoutAcknowledgment() {
+    void testUpdateEventWithoutAcknowledgment() throws Exception {
         String jsonPayload = """
                 {
-                    "artistId": 101,
+                    "artistId": 1,
                     "eventType": "Concert & Festival",
                     "title": "Spring Showcase Revamped",
                     "description": "Updated description.",
-                    "eventDate": "2026-11-20T20:00:00",
+                    "eventDate": "%s",
+                    "location": "The Arena",
+                    "capacity": 100,
                     "reviewedAcknowledgment": false
                 }
-                """;
+                """.formatted(LocalDateTime.now().plusDays(9).withNano(0));
 
-        Exception exception = assertThrows(Exception.class, () ->
-                mockMvc.perform(put("/api/events/" + existingEvent.getId())
+        mockMvc.perform(put("/api/events/" + existingEvent.getId())
+                        .header("X-User-Id", 2)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonPayload))
-        );
-
-        assertTrue(exception.getCause() instanceof IllegalStateException);
-        assertTrue(exception.getCause().getMessage().contains("Artist must acknowledge they have reviewed the details"));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(
+                        org.hamcrest.Matchers.containsString("Artist must acknowledge they have reviewed the details")));
+        assertEquals("Spring Showcase", eventRepository.findEventById(existingEvent.getId()).getTitle());
     }
 
     @Test
     @DisplayName("GET /api/events/artist/{artistId} - Retrieves events for artist profile")
     void testGetEventsByArtist() throws Exception {
-        mockMvc.perform(get("/api/events/artist/101"))
+        mockMvc.perform(get("/api/events/artist/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].title").value("Spring Showcase"))
-                .andExpect(jsonPath("$[0].artistId").value(101));
+                .andExpect(jsonPath("$[0].artistId").value(1));
     }
 }

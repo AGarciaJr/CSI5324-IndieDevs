@@ -4,7 +4,7 @@
 import React, { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { Artist, ArtistEvent, ArtistPost } from "../../types/artist";
-import { getPostsForArtist } from "../../lib/artists";
+import { API_BASE, apiRequest, errorMessage, fetchArtistPosts, type BlockedUser, type PostComment } from "../../lib/artistApi";
 import { useAuth } from "../../context/AuthContext";
 import { getBackendAccountId } from "../../lib/auth";
 import { FollowButton, ReportArtistButton, ReportContentModal } from "../fan-community";
@@ -19,7 +19,7 @@ interface ArtistProfileViewProps {
     onViewUserProfile?: (user: { name: string; id?: number; role?: string }) => void;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+type CommentItem = { id: string; authorName: string; text: string; createdAt: string; authorId?: number; authorRole?: "Fan" | "Artist"; hidden?: boolean };
 
 export function ArtistProfileView({
     artist,
@@ -33,11 +33,20 @@ export function ArtistProfileView({
     const { currentUser } = useAuth();
     const isGuest = !currentUser;
     const backendAccountId = currentUser ? getBackendAccountId(currentUser) : 0;
-    const isOwner = currentUser?.role === "Artist" && (
-        currentUser.email === "artist@test.com" ||
-        backendAccountId === artist.id ||
-        currentUser.name.toLowerCase() === artist.name.toLowerCase()
-    );
+    const isArtistUser = currentUser?.role === "Artist";
+    const [ownArtistId, setOwnArtistId] = useState<number | null>(null);
+    const isOwner = isArtistUser && ownArtistId === artist.id;
+
+    useEffect(() => {
+        if (!isArtistUser) return;
+        const controller = new AbortController();
+        apiRequest<Artist>(backendAccountId, "/api/artists/me", { signal: controller.signal })
+            .then((own) => setOwnArtistId(own.id))
+            .catch(() => {
+                // Without a confirmed profile the page simply stays read-only
+            });
+        return () => controller.abort();
+    }, [isArtistUser, backendAccountId]);
 
     const [profileMode, setProfileMode] = useState<"view" | "edit">("view");
     const [artistData, setArtistData] = useState({
@@ -64,97 +73,65 @@ export function ArtistProfileView({
         };
     });
 
+    // Runs a change on the server and only reports success once it has been stored
+    async function run(task: () => Promise<void>, success: string) {
+        setError("");
+        setNotice("");
+        try {
+            await task();
+            setNotice(success);
+        } catch (err) {
+            setError(errorMessage(err));
+        }
+    }
+
     function handleSaveProfileEdits(e: FormEvent) {
         e.preventDefault();
-        if (typeof window !== "undefined") {
+        void run(async () => {
+            const saved = await apiRequest<Artist>(backendAccountId, `/api/artists/${artist.id}`, {
+                method: "PUT",
+                body: JSON.stringify(artistData),
+            });
             localStorage.setItem(`artist_prefs_${artist.id}`, JSON.stringify(artistToggles));
-            try {
-                const storedCatalog = localStorage.getItem("artistconnect-custom-artists");
-                const list = storedCatalog ? JSON.parse(storedCatalog) : [];
-                const updated = list.map((a: { id: number }) => a.id === artist.id ? { ...a, ...artistData } : a);
-                if (!updated.some((a: { id: number }) => a.id === artist.id)) {
-                    updated.push({ id: artist.id, ...artistData });
-                }
-                localStorage.setItem("artistconnect-custom-artists", JSON.stringify(updated));
-            } catch {}
-        }
-        setNotice("Artist profile and preferences updated successfully.");
-        setProfileMode("view");
+            setArtistData({ name: saved.name, genre: saved.genre, location: saved.location, bio: saved.bio || "", tags: saved.tags || "" });
+            setPosts((prev) => prev.map((p) => ({ ...p, authorName: saved.name })));
+            setProfileMode("view");
+        }, "Artist profile and preferences updated successfully.");
     }
 
     function handleSavePostEdit(postId: string) {
-        if (!editingPostText.trim()) return;
-        setPosts((prev) =>
-            prev.map((p) => (p.id === postId ? { ...p, text: editingPostText.trim() } : p))
-        );
-        try {
-            const store = JSON.parse(localStorage.getItem("appStore") || "{}");
-            if (store.posts) {
-                store.posts = store.posts.map((p: { id: string; text: string }) =>
-                    p.id === postId ? { ...p, text: editingPostText.trim() } : p
-                );
-                localStorage.setItem("appStore", JSON.stringify(store));
-            }
-            const v2 = JSON.parse(localStorage.getItem("artistconnect-ui-v2") || "{}");
-            if (v2.posts) {
-                v2.posts = v2.posts.map((p: { id: string; text: string }) =>
-                    p.id === postId ? { ...p, text: editingPostText.trim() } : p
-                );
-                localStorage.setItem("artistconnect-ui-v2", JSON.stringify(v2));
-            }
-        } catch {}
-        setEditingPostId(null);
-        setNotice("Post updated successfully.");
+        void run(async () => {
+            const saved = await apiRequest<{ text: string }>(backendAccountId, `/api/posts/${postId}`, {
+                method: "PUT",
+                body: JSON.stringify({ postText: editingPostText }),
+            });
+            setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, text: saved.text } : p)));
+            setEditingPostId(null);
+        }, "Post updated successfully.");
     }
 
     function handleDeletePost(postId: string) {
         if (!confirm("Are you sure you want to remove this post from your artist feed?")) return;
-        setPosts((prev) => prev.filter((p) => p.id !== postId));
-        try {
-            const store = JSON.parse(localStorage.getItem("appStore") || "{}");
-            if (store.posts) {
-                store.posts = store.posts.filter((p: { id: string }) => p.id !== postId);
-                localStorage.setItem("appStore", JSON.stringify(store));
-            }
-            const v2 = JSON.parse(localStorage.getItem("artistconnect-ui-v2") || "{}");
-            if (v2.posts) {
-                v2.posts = v2.posts.filter((p: { id: string }) => p.id !== postId);
-                localStorage.setItem("artistconnect-ui-v2", JSON.stringify(v2));
-            }
-        } catch {}
-        setNotice("Post removed from your artist showcase.");
+        void run(async () => {
+            await apiRequest(backendAccountId, `/api/posts/${postId}`, { method: "DELETE" });
+            setPosts((prev) => prev.filter((p) => p.id !== postId));
+        }, "Post removed from your artist showcase.");
     }
 
     const [events, setEvents] = useState<ArtistEvent[]>([]);
-    const [posts, setPosts] = useState<ArtistPost[]>(() => getPostsForArtist(artist.id));
+    const [posts, setPosts] = useState<ArtistPost[]>([]);
+    const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
     const [filter, setFilter] = useState<"all" | "events" | "posts">("all");
     const [action, setAction] = useState<"" | "chat" | "book">("");
     const [message, setMessage] = useState("");
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
-    const [reportingComment, setReportingComment] = useState<{ id: string; authorName: string; text: string } | null>(null);
+    const [reportingComment, setReportingComment] = useState<{ id: string; authorId: number; authorName: string; text: string } | null>(null);
     const [reportingPost, setReportingPost] = useState<ArtistPost | null>(null);
-    const [postComments, setPostComments] = useState<Record<string, { id: string; authorName: string; text: string; createdAt: string; authorId?: number; authorRole?: "Fan" | "Artist"; hidden?: boolean }[]>>({
-        "post-ww-1": [
-            { id: "c1", authorName: "Alex Fan", authorId: 5, authorRole: "Fan", text: "Love the warm acoustic guitar tone on this track!", createdAt: "2 hours ago" },
-            { id: "c2", authorName: "Jordan T.", authorId: 2, authorRole: "Fan", text: "Can not wait for the vinyl release.", createdAt: "1 hour ago" },
-        ],
-        "post-ww-2": [
-            { id: "c3", authorName: "Taylor M.", authorId: 1, authorRole: "Fan", text: "The Waco live session was magical, thank you for sharing!", createdAt: "Yesterday" },
-            { id: "c3b", authorName: "Luna Park", authorId: 2, authorRole: "Artist", text: "Stellar arrangement William, let's collaborate on an acoustic set soon!", createdAt: "3 hours ago" },
-        ],
-        "post-lp-1": [
-            { id: "c4", authorName: "Morgan K.", authorId: 4, authorRole: "Fan", text: "Hill Country Echoes sounds like an instant classic.", createdAt: "3 hours ago" },
-            { id: "c5", authorName: "Nicholas Nolen", authorId: 1, authorRole: "Fan", text: "Incredible depth and songwriting, playing this on repeat.", createdAt: "1 hour ago" },
-        ]
-    });
+    const [postComments, setPostComments] = useState<Record<string, CommentItem[]>>({});
     const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
     const [commentInput, setCommentInput] = useState("");
-    const [postLikes, setPostLikes] = useState<Record<string, { count: number; liked: boolean }>>({
-        "post-ww-1": { count: 24, liked: false },
-        "post-ww-2": { count: 18, liked: false },
-        "post-lp-1": { count: 31, liked: false },
-    });
+    const [postLikes, setPostLikes] = useState<Record<string, { count: number; liked: boolean }>>({});
 
     function getPostLikeState(postId: string, baseLikesCount?: number) {
         if (postLikes[postId]) {
@@ -179,7 +156,7 @@ export function ArtistProfileView({
         }));
 
         if (nextLiked) {
-            fetch(
+            if (!isOwner) fetch(
                 `${API_BASE}/api/recommendations/interactions?fanId=${backendAccountId}&artistId=${artist.id}&interactionType=LIKE`,
                 { method: "POST" }
             ).catch(() => {});
@@ -218,95 +195,130 @@ export function ArtistProfileView({
         }
     }
 
-    function handleToggleHideComment(postId: string, commentId: string, currentHidden: boolean) {
-        const newHidden = !currentHidden;
-        const numericCommentId = commentId.startsWith("c-") ? 100 : Number(commentId.replace("c", "")) || 100;
-
-        fetch(`${API_BASE}/api/posts/comments/${numericCommentId}/hide?hidden=${newHidden}`, {
-            method: "PUT",
-            headers: {
-                "X-User-Id": String(backendAccountId),
-            },
-        }).catch(() => {});
-
+    function markHidden(postId: string, commentId: string, hidden: boolean) {
         setPostComments((prev) => ({
             ...prev,
-            [postId]: (prev[postId] || []).map((c) =>
-                c.id === commentId ? { ...c, hidden: newHidden } : c
-            ),
+            [postId]: (prev[postId] || []).map((c) => (c.id === commentId ? { ...c, hidden } : c)),
         }));
-
-        setNotice(newHidden ? "Comment hidden from community view." : "Comment restored to community view.");
     }
 
-    async function handleBlockUser(c: { authorName: string; authorId?: number; id: string }, postId: string) {
-        if (!c.authorId) {
-            setNotice(`Cannot block unidentified author.`);
+    function handleToggleHideComment(postId: string, commentId: string, currentHidden: boolean) {
+        const newHidden = !currentHidden;
+        void run(async () => {
+            await apiRequest(backendAccountId, `/api/posts/${postId}/comments/${commentId}/hide?hidden=${newHidden}`, { method: "PUT" });
+            markHidden(postId, commentId, newHidden);
+        }, newHidden ? "Comment hidden from community view." : "Comment restored to community view.");
+    }
+
+    // Monitor Comments: reporting a comment or blocking its author also hides it
+    function handleManageComment(c: CommentItem, postId: string, request: Record<string, unknown>, success: string) {
+        void run(async () => {
+            await apiRequest(backendAccountId, `/api/posts/${postId}/comments/${c.id}/manage`, {
+                method: "POST",
+                body: JSON.stringify({ hide: true, ...request }),
+            });
+            markHidden(postId, c.id, true);
+            if (request.blockUser) await loadBlockedUsers();
+        }, success);
+    }
+
+    function handleBlockUser(c: CommentItem, postId: string) {
+        if (!confirm(`Block ${c.authorName}? They will not be able to comment on your posts or message you.`)) return;
+        handleManageComment(c, postId, { blockUser: true, blockReason: "Inappropriate comments on artwork" },
+            `User ${c.authorName} blocked. They can no longer comment on your posts.`);
+    }
+
+    function handleReportOwnPostComment(c: CommentItem, postId: string) {
+        const reason = prompt(`Why are you reporting this comment by ${c.authorName}?`, "Harassment or abuse");
+        if (!reason?.trim()) return;
+        handleManageComment(c, postId, { report: true, reportReason: reason.trim() },
+            "Comment hidden and reported to the administrators.");
+    }
+
+    async function loadBlockedUsers() {
+        setBlockedUsers(await apiRequest<BlockedUser[]>(backendAccountId, `/api/posts/artists/${artist.id}/blocked-users`));
+    }
+
+    function handleUnblock(user: BlockedUser) {
+        void run(async () => {
+            await apiRequest(backendAccountId, `/api/posts/artists/${artist.id}/blocked-users/${user.blockedUserId}`, { method: "DELETE" });
+            await loadBlockedUsers();
+        }, `${user.blockedUserName} can comment on your posts again.`);
+    }
+
+    function toCommentItem(c: PostComment): CommentItem {
+        return {
+            id: String(c.id), authorId: c.authorId, authorName: c.authorName || "Community member",
+            authorRole: c.authorRole, text: c.content, hidden: c.hidden,
+            createdAt: c.createdAt ? new Date(c.createdAt).toLocaleString() : "",
+        };
+    }
+
+    function handleAddComment(postId: string) {
+        if (isGuest) {
+            onTriggerLogin?.("Sign in to comment on posts.");
             return;
         }
-
-        try {
-            await fetch(`${API_BASE}/api/posts/artists/${artist.id}/blocked-users`, {
+        const content = commentInput.trim();
+        if (!content) return;
+        void run(async () => {
+            const saved = await apiRequest<PostComment>(backendAccountId, `/api/posts/${postId}/comments`, {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-User-Id": String(backendAccountId),
-                },
-                body: JSON.stringify({
-                    userId: c.authorId,
-                    userName: c.authorName,
-                    reason: "Inappropriate comments on artwork",
-                }),
+                body: JSON.stringify({ content }),
             });
-
-            // Also hide the comment
-            handleToggleHideComment(postId, c.id, false);
-            setNotice(`User ${c.authorName} blocked. They can no longer comment on your posts.`);
-        } catch {
-            setError(`Could not block user ${c.authorName}.`);
-        }
+            setPostComments((prev) => ({ ...prev, [postId]: [...(prev[postId] || []), toCommentItem(saved)] }));
+            setCommentInput("");
+        }, "Comment posted!");
     }
 
     useEffect(() => {
         const controller = new AbortController();
-        fetch(`${API_BASE}/api/events/artist/${artist.id}`, { signal: controller.signal })
-            .then(async (res) => {
-                if (res.ok) {
-                    const data = await res.json();
-                    setEvents(Array.isArray(data) ? data : []);
-                }
+        const signal = controller.signal;
+        apiRequest<ArtistEvent[]>(backendAccountId, `/api/events/artist/${artist.id}`, { signal })
+            .then(setEvents)
+            .catch((err) => { if (!signal.aborted) setError(errorMessage(err)); });
+
+        fetchArtistPosts(backendAccountId, artist.id, signal)
+            .then(async (feed) => {
+                setPosts(feed);
+                const entries = await Promise.all(feed.map(async (p) => {
+                    const list = await apiRequest<PostComment[]>(backendAccountId, `/api/posts/${p.id}/comments?includeHidden=true`, { signal });
+                    return [p.id, list.map(toCommentItem)] as const;
+                }));
+                if (!signal.aborted) setPostComments(Object.fromEntries(entries));
             })
-            .catch(() => {
-                // Ignore network errors on events
-            });
+            .catch((err) => { if (!signal.aborted) setError(errorMessage(err)); });
 
-        // Sync posts if local storage changes
-        const timer = setTimeout(() => {
-            setPosts(getPostsForArtist(artist.id));
-        }, 0);
+        return () => controller.abort();
+    }, [artist.id, backendAccountId]);
 
-        return () => {
-            clearTimeout(timer);
-            controller.abort();
-        };
-    }, [artist.id]);
+    useEffect(() => {
+        if (!isOwner) return;
+        const controller = new AbortController();
+        apiRequest<BlockedUser[]>(backendAccountId, `/api/posts/artists/${artist.id}/blocked-users`, { signal: controller.signal })
+            .then(setBlockedUsers)
+            .catch((err) => { if (!controller.signal.aborted) setError(errorMessage(err)); });
+        return () => controller.abort();
+    }, [isOwner, artist.id, backendAccountId]);
 
-    async function handleSubmitAction(e: FormEvent) {
+    // Chats and booking requests both reach the artist as direct messages
+    function handleSubmitAction(e: FormEvent) {
         e.preventDefault();
-        setError("");
-        setNotice("");
-
         if (!message.trim()) return;
-
-        if (action === "book") {
-            setNotice(`Booking request submitted to ${artist.name}! The artist will be notified.`);
+        const booking = action === "book";
+        void run(async () => {
+            await apiRequest(backendAccountId, "/api/conversations/send", {
+                method: "POST",
+                body: JSON.stringify({
+                    recipientName: artist.name,
+                    messageText: booking ? `Booking request: ${message.trim()}` : message.trim(),
+                }),
+            });
             setMessage("");
             setAction("");
-        } else if (action === "chat") {
-            setNotice(`Message sent to ${artist.name}!`);
-            setMessage("");
-            setAction("");
-        }
+        }, booking
+            ? `Booking request sent to ${artist.name} as a direct message.`
+            : `Message sent to ${artist.name}!`);
     }
 
     return (
@@ -315,7 +327,7 @@ export function ArtistProfileView({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
                 <div>
                     <span className="eyebrow" style={{ color: "var(--muted)" }}>ARTIST PROFILE</span>
-                    <h2 style={{ margin: "4px 0 0", fontSize: isModal ? "22px" : "28px" }}>{artist.name}</h2>
+                    <h2 style={{ margin: "4px 0 0", fontSize: isModal ? "22px" : "28px" }}>{artistData.name}</h2>
                 </div>
 
                 <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
@@ -537,6 +549,22 @@ export function ArtistProfileView({
                             </button>
                         </div>
                     </form>
+
+                    <h3 style={{ margin: "32px 0 8px", fontSize: "16px" }}>Blocked users</h3>
+                    {blockedUsers.length === 0 && (
+                        <p style={{ fontSize: "13px", color: "var(--muted)", margin: 0 }}>You have not blocked anyone.</p>
+                    )}
+                    {blockedUsers.map((user) => (
+                        <div key={user.id} className="setting">
+                            <div>
+                                <b>{user.blockedUserName}</b>
+                                <p>{user.reason}</p>
+                            </div>
+                            <button type="button" className="btn-secondary" onClick={() => handleUnblock(user)}>
+                                Unblock
+                            </button>
+                        </div>
+                    ))}
                 </section>
             ) : (
                 <>
@@ -582,20 +610,20 @@ export function ArtistProfileView({
             </div>
 
             {/* Bio and Tags */}
-            {artist.bio && (
+            {artistData.bio && (
                 <div style={{ marginBottom: "18px" }}>
                     <h4 style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "1px", color: "var(--muted)", marginBottom: "8px" }}>
                         About the Artist
                     </h4>
                     <p style={{ fontSize: "14px", color: "var(--ink-secondary)", lineHeight: "1.7", margin: 0 }}>
-                        {artist.bio}
+                        {artistData.bio}
                     </p>
                 </div>
             )}
 
-            {artist.tags && (
+            {artistData.tags && (
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "24px" }}>
-                    {artist.tags.split(",").map((t, idx) => (
+                    {artistData.tags.split(",").map((t, idx) => (
                         <span key={idx} className="pill" style={{ fontSize: "10px" }}>
                             #{t.trim()}
                         </span>
@@ -899,7 +927,7 @@ export function ArtistProfileView({
                                         <span className="pill" style={{ fontSize: "9px" }}>
                                             ARTIST POST
                                         </span>
-                                        {(isOwner || currentUser?.role === "Admin" || (currentUser?.name && p.authorName === currentUser.name)) && (
+                                        {isOwner && (
                                             <>
                                                 <button
                                                     type="button"
@@ -1060,7 +1088,7 @@ export function ArtistProfileView({
                                     >
                                         {activeCommentPostId === p.id ? "Hide Comments" : "Comments"} ({commentsCount})
                                     </button>
-                                    {!isOwner && (
+                                    {!isArtistUser && (
                                         <button
                                             type="button"
                                             className="btn-secondary"
@@ -1180,7 +1208,7 @@ export function ArtistProfileView({
                                                                     View Profile →
                                                                 </button>
 
-                                                                {currentUser?.name !== c.authorName && (
+                                                                {c.authorId !== backendAccountId && (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleMessageAuthor(c)}
@@ -1202,7 +1230,7 @@ export function ArtistProfileView({
                                                                 )}
 
                                                                 {/* Monitor Comments Options for Artist */}
-                                                                {(isOwner || currentUser?.role === "Admin" || (currentUser?.name && p.authorName === currentUser.name)) && (
+                                                                {(isOwner || currentUser?.role === "Admin") && (
                                                                     <>
                                                                         <button
                                                                             type="button"
@@ -1222,7 +1250,7 @@ export function ArtistProfileView({
                                                                         >
                                                                             {c.hidden ? "Unhide" : "Hide"}
                                                                         </button>
-                                                                        {c.authorId && c.authorId !== backendAccountId && (
+                                                                        {isOwner && c.authorId && c.authorId !== backendAccountId && (
                                                                             <button
                                                                                 type="button"
                                                                                 onClick={() => handleBlockUser(c, p.id)}
@@ -1245,13 +1273,15 @@ export function ArtistProfileView({
                                                                     </>
                                                                 )}
 
-                                                                <button
+                                                                {(isOwner || !isArtistUser) && c.authorId && c.authorId !== backendAccountId && <button
                                                                     type="button"
                                                                     onClick={() => {
                                                                         if (isGuest) {
                                                                             onTriggerLogin?.("Sign in to report comments.");
+                                                                        } else if (isOwner) {
+                                                                            handleReportOwnPostComment(c, p.id);
                                                                         } else {
-                                                                            setReportingComment({ id: c.id, authorName: c.authorName, text: c.text });
+                                                                            setReportingComment({ id: c.id, authorId: c.authorId!, authorName: c.authorName, text: c.text });
                                                                         }
                                                                     }}
                                                                     style={{
@@ -1267,7 +1297,7 @@ export function ArtistProfileView({
                                                                     title="Report inappropriate comment"
                                                                 >
                                                                     Report
-                                                                </button>
+                                                                </button>}
                                                             </div>
                                                         </div>
                                                         <p style={{ margin: 0, fontSize: "13px", color: c.hidden ? "var(--muted)" : "var(--ink)", lineHeight: "1.5" }}>
@@ -1279,7 +1309,10 @@ export function ArtistProfileView({
                                         ))}
 
                                         {/* New Comment Input */}
-                                        <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+                                        {!p.comments && (
+                                            <small style={{ color: "var(--muted)" }}>Comments are turned off for this post.</small>
+                                        )}
+                                        {p.comments && <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
                                             <input
                                                 type="text"
                                                 placeholder="Write a comment on this artwork..."
@@ -1290,45 +1323,7 @@ export function ArtistProfileView({
                                                     setCommentInput(e.target.value);
                                                 }}
                                                 onKeyDown={(e) => {
-                                                    if (e.key === "Enter" && commentInput.trim()) {
-                                                        const text = commentInput.trim();
-                                                        const numericPostId = p.id.startsWith("post-") ? (p.id.includes("lp") ? 1000 : 101) : Number(p.id) || 101;
-                                                        fetch(
-                                                            `${API_BASE}/api/posts/${numericPostId}/comments?fanId=${backendAccountId}&artistId=${artist.id}&genre=${encodeURIComponent(artist.genre)}`,
-                                                            {
-                                                                method: "POST",
-                                                                headers: { "Content-Type": "application/json" },
-                                                                body: JSON.stringify({
-                                                                    content: text,
-                                                                    authorName: currentUser?.name || "Fan",
-                                                                    authorRole: currentUser?.role || "Fan",
-                                                                    fanId: backendAccountId,
-                                                                    artistId: artist.id,
-                                                                }),
-                                                            }
-                                                        ).then((res) => {
-                                                            if (res.status === 403) {
-                                                                setError("You are blocked by this artist from commenting on their posts.");
-                                                            }
-                                                        }).catch(() => {});
-
-                                                        setPostComments((prev) => ({
-                                                            ...prev,
-                                                            [p.id]: [
-                                                                ...(prev[p.id] || []),
-                                                                {
-                                                                    id: `c-${Date.now()}`,
-                                                                    authorName: currentUser?.name || "Fan",
-                                                                    authorId: currentUser?.id,
-                                                                    authorRole: currentUser?.role === "Artist" ? ("Artist" as const) : ("Fan" as const),
-                                                                    text,
-                                                                    createdAt: "Just now",
-                                                                },
-                                                            ],
-                                                        }));
-                                                        setCommentInput("");
-                                                        setNotice("Comment posted!");
-                                                    }
+                                                    if (e.key === "Enter") handleAddComment(p.id);
                                                 }}
                                                 style={{ flex: 1, margin: 0, padding: "8px 12px", fontSize: "12px" }}
                                             />
@@ -1336,50 +1331,11 @@ export function ArtistProfileView({
                                                 type="button"
                                                 className="primary"
                                                 style={{ padding: "8px 14px", fontSize: "12px" }}
-                                                onClick={() => {
-                                                    if (!commentInput.trim()) return;
-                                                    const text = commentInput.trim();
-                                                    const numericPostId = p.id.startsWith("post-") ? (p.id.includes("lp") ? 1000 : 101) : Number(p.id) || 101;
-                                                    fetch(
-                                                        `${API_BASE}/api/posts/${numericPostId}/comments?fanId=${backendAccountId}&artistId=${artist.id}&genre=${encodeURIComponent(artist.genre)}`,
-                                                        {
-                                                            method: "POST",
-                                                            headers: { "Content-Type": "application/json" },
-                                                            body: JSON.stringify({
-                                                                content: text,
-                                                                authorName: currentUser?.name || "Fan",
-                                                                authorRole: currentUser?.role || "Fan",
-                                                                fanId: backendAccountId,
-                                                                artistId: artist.id,
-                                                            }),
-                                                        }
-                                                    ).then((res) => {
-                                                        if (res.status === 403) {
-                                                            setError("You are blocked by this artist from commenting on their posts.");
-                                                        }
-                                                    }).catch(() => {});
-
-                                                    setPostComments((prev) => ({
-                                                        ...prev,
-                                                        [p.id]: [
-                                                            ...(prev[p.id] || []),
-                                                            {
-                                                                id: `c-${Date.now()}`,
-                                                                authorName: currentUser?.name || "Fan",
-                                                                authorId: currentUser?.id,
-                                                                authorRole: currentUser?.role === "Artist" ? ("Artist" as const) : ("Fan" as const),
-                                                                text,
-                                                                createdAt: "Just now",
-                                                            },
-                                                        ],
-                                                    }));
-                                                    setCommentInput("");
-                                                    setNotice("Comment posted!");
-                                                }}
+                                                onClick={() => handleAddComment(p.id)}
                                             >
                                                 Post
                                             </button>
-                                        </div>
+                                        </div>}
                                     </div>
                                 )}
                             </div>
@@ -1397,8 +1353,8 @@ export function ArtistProfileView({
             )}
             {reportingComment && (
                 <ReportContentModal
-                    targetType="POST"
-                    targetId={artist.id}
+                    targetType="USER"
+                    targetId={reportingComment.authorId}
                     contentSummary={reportingComment.text}
                     authorName={reportingComment.authorName}
                     onClose={() => setReportingComment(null)}
@@ -1408,7 +1364,7 @@ export function ArtistProfileView({
             {reportingPost && (
                 <ReportContentModal
                     targetType="POST"
-                    targetId={artist.id}
+                    targetId={Number(reportingPost.id)}
                     contentSummary={reportingPost.text}
                     authorName={reportingPost.authorName}
                     onClose={() => setReportingPost(null)}

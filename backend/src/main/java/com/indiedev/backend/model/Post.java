@@ -38,9 +38,10 @@ public class Post {
         this.isPublic = isPublic;
     }
 
+    @Column(columnDefinition = "TEXT")
     private String postText;
 
-    // Set when an admin removes the post after a report
+    // Set when an admin removes the post after a report, or when the artist deletes it
     private boolean hidden;
 
     public Post() {
