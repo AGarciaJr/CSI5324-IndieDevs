@@ -14,6 +14,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Role, UserPersona, getBackendAccountId, getActorHomePage } from "../../lib/auth";
 import { useAuth } from "../../context/AuthContext";
 import { ArtistProfileView } from "../artist/ArtistProfileView";
+import { TicketTierEditor } from "../artist/TicketTierEditor";
+import { apiRequest, errorMessage } from "../../lib/artistApi";
+import { TicketTier } from "../../types/artist";
 
 type Artist = {
     id: number;
@@ -49,7 +52,7 @@ type EventItem = {
     virtual: boolean;
     capacity: number | string;
     imageUrl?: string;
-    ticketTiers?: string;
+    ticketTiers?: TicketTier[];
     status: string;
     reviewedAcknowledgment: boolean;
 };
@@ -113,31 +116,6 @@ type RecommendationData = {
     }[];
 };
 
-type Post = {
-    id: string;
-    artistId?: number;
-    authorName?: string;
-    authorAvatar?: string;
-    text: string;
-    public: boolean;
-    comments: boolean;
-    createdAt?: string;
-    files: {
-        name: string;
-        type: string;
-        data: string;
-    }[];
-};
-
-type LocalStore = {
-    posts: Post[];
-    follows: number[];
-    chats: Record<string, string[]>;
-    bookings: { artistId: number; details: string }[];
-};
-
-const initialStore: LocalStore = { posts: [], follows: [], chats: {}, bookings: [] };
-
 const sampleArtists: Artist[] = [
     { id: 1, name: "Luna Park", genre: "Indie Folk", location: "Austin, TX", bio: "Intimate acoustic melodies and story-driven songwriting rooted in the Texas Hill Country.", tags: "Music, Indie Folk, Acoustic, Songwriter, Austin" },
     { id: 2, name: "The Riverbeds", genre: "Indie Rock", location: "Nashville, TN", bio: "Gritty guitars, driving drums, and energetic rock anthems from East Nashville.", tags: "Music, Rock, Indie Rock, Nashville, Band" },
@@ -154,7 +132,6 @@ const sampleArtists: Artist[] = [
 ];
 
 const emptyEventForm = (): Partial<EventItem> => ({
-    artistId: 9,
     eventType: "Concert",
     title: "",
     description: "",
@@ -163,12 +140,23 @@ const emptyEventForm = (): Partial<EventItem> => ({
     virtual: false,
     capacity: 100,
     imageUrl: "",
-    status: "Published",
+    ticketTiers: [{ name: "General admission", price: "0" }],
+    status: "PENDING_APPROVAL",
     reviewedAcknowledgment: false,
 });
 
+const EVENT_STATUS_LABELS: Record<string, string> = {
+    DRAFT: "Draft",
+    PENDING_APPROVAL: "Waiting for admin approval",
+    PUBLISHED: "Published",
+    REMOVED: "Removed by a moderator",
+};
+const statusLabel = (status?: string) => EVENT_STATUS_LABELS[status || ""] || status || "";
+
+const MAX_MEDIA_FILES = 10;
+const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-const STORE_KEY = "artistconnect-ui-v2";
 
 interface ArtistConnectWorkspaceProps {
     currentPath?: string;
@@ -260,7 +248,6 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     const [tab, setTab] = useState(() => (currentUser?.role === "Artist" ? "Artist Home" : currentUser?.role === "Admin" ? "Ban Appeals" : "Discover"));
 
     // General app state
-    const [store, setStore] = useState<LocalStore>(initialStore);
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
 
@@ -366,7 +353,22 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
         const files = e.target.files;
         if (!files || files.length === 0) return;
-        Array.from(files).forEach((file) => {
+        const chosen = Array.from(files);
+        e.target.value = "";
+        setError("");
+        if (mediaFiles.length + chosen.length > MAX_MEDIA_FILES) {
+            setError(`Attach at most ${MAX_MEDIA_FILES} files to a post.`);
+            return;
+        }
+        chosen.forEach((file) => {
+            if (!/^(image|audio|video)\//.test(file.type)) {
+                setError(`${file.name} is not an image, audio, or video file.`);
+                return;
+            }
+            if (file.size > MAX_MEDIA_BYTES) {
+                setError(`${file.name} is larger than 10 MB.`);
+                return;
+            }
             const reader = new FileReader();
             reader.onload = (event) => {
                 const data = event.target?.result as string;
@@ -382,6 +384,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     function handleAddMediaUrl() {
         if (!mediaUrlInput.trim()) return;
         const url = mediaUrlInput.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) {
+            setError("Media links must start with http:// or https://.");
+            return;
+        }
+        setError("");
         const isAudio = /\.(mp3|wav|ogg|m4a)($|\?)/i.test(url);
         const isVideo = /\.(mp4|webm|mov)($|\?)/i.test(url);
         const type = isAudio ? "audio/mpeg" : isVideo ? "video/mp4" : "image/jpeg";
@@ -430,24 +437,6 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     const [isComposingNew, setIsComposingNew] = useState(false);
     const [sendingMessage, setSendingMessage] = useState(false);
 
-    // Initialize local storage store & verify backend connection
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            try {
-                const saved = localStorage.getItem(STORE_KEY);
-                if (saved) {
-                    const parsed = JSON.parse(saved);
-                    if (parsed && Array.isArray(parsed.posts)) {
-                        setStore(parsed);
-                    }
-                }
-            } catch {
-                // ignore
-            }
-        }, 0);
-        return () => clearTimeout(timer);
-    }, []);
-
     // When active persona or tab changes, load appropriate data
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -487,10 +476,23 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
 
     // Load events when on Manage Events tab
     useEffect(() => {
-        if (tab === "Manage Events") {
+        if (tab === "Manage Events" && currentUser?.role === "Artist") {
             loadEvents();
         }
-    }, [tab]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab, currentUser, backendAccountId]);
+
+    // The signed-in artist's own profile, reloaded whenever they open it
+    const [myArtist, setMyArtist] = useState<Artist | null>(null);
+    const [publishing, setPublishing] = useState(false);
+    useEffect(() => {
+        if (currentUser?.role !== "Artist" || (tab !== "Artist Home" && tab !== "Fan Profile")) return;
+        const controller = new AbortController();
+        apiRequest<Artist>(backendAccountId, "/api/artists/me", { signal: controller.signal })
+            .then(setMyArtist)
+            .catch((err) => { if (!controller.signal.aborted) setError(errorMessage(err)); });
+        return () => controller.abort();
+    }, [tab, currentUser, backendAccountId]);
 
     // Load appeals when on Ban Appeals tab
     useEffect(() => {
@@ -524,16 +526,6 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
             loadApplications();
         }
     }, [tab, currentUser]);
-
-    function persistStore(next: LocalStore) {
-        try {
-            localStorage.setItem(STORE_KEY, JSON.stringify(next));
-            setStore(next);
-            return true;
-        } catch {
-            return false;
-        }
-    }
 
     // ----------------------------------------------------
     // API CALLS: Recommendations (Use Case 3)
@@ -602,40 +594,10 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     async function loadEvents() {
         setLoadingEvents(true);
         try {
-            const res = await fetch(`${API_BASE}/api/events`);
-            if (!res.ok) throw new Error("Failed to load events");
-            const data: EventItem[] = await res.json();
-            setEventsList(data);
-        } catch {
-            // Fallback
-            setEventsList([
-                {
-                    id: 1,
-                    artistId: 9,
-                    eventType: "Concert",
-                    title: "Waco Acoustic Night",
-                    description: "An intimate evening of acoustic songs and storytelling at Common Grounds in Waco.",
-                    eventDate: "2026-11-15T19:30:00",
-                    location: "Common Grounds, Waco, TX",
-                    virtual: false,
-                    capacity: 120,
-                    status: "Published",
-                    reviewedAcknowledgment: true,
-                },
-                {
-                    id: 2,
-                    artistId: 9,
-                    eventType: "Workshop",
-                    title: "Songwriting from the Heart",
-                    description: "Hands-on interactive lyric writing and song arrangement workshop for local independent artists.",
-                    eventDate: "2026-12-05T14:00:00",
-                    location: "Downtown Cultural Arts Center, Waco, TX",
-                    virtual: false,
-                    capacity: 35,
-                    status: "Draft",
-                    reviewedAcknowledgment: true,
-                },
-            ]);
+            setEventsList(await apiRequest<EventItem[]>(backendAccountId, "/api/events/mine"));
+        } catch (err) {
+            setEventsList([]);
+            setError(errorMessage(err));
         } finally {
             setLoadingEvents(false);
         }
@@ -657,10 +619,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
 
     function startCreateEvent() {
         setEditingEventId(null);
-        setEventForm({
-            ...emptyEventForm(),
-            artistId: currentUser?.id === 9 ? 9 : 1,
-        });
+        setEventForm(emptyEventForm());
         setEventFormErrors({});
         setShowReviewStep(false);
         setEventSubTab("create");
@@ -688,6 +647,22 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         if (!eventForm.capacity || Number(eventForm.capacity) < 1) {
             errors.capacity = "Capacity must be at least 1 attendee.";
         }
+        const isLink = (value: string) => /^https?:\/\/\S+$/i.test(value.trim());
+        const original = eventsList.find((ev) => ev.id === editingEventId);
+        const dateChanged = original?.eventDate?.substring(0, 16) !== eventForm.eventDate;
+        if (eventForm.eventDate && dateChanged && new Date(eventForm.eventDate) <= new Date()) {
+            errors.eventDate = "Choose a date and time in the future.";
+        }
+        if (!errors.location && eventForm.virtual && !isLink(eventForm.location!)) {
+            errors.location = "Virtual events need an http(s) link.";
+        }
+        if (eventForm.imageUrl?.trim() && !isLink(eventForm.imageUrl)) {
+            errors.imageUrl = "The flyer must be an http(s) link.";
+        }
+        const tiers = eventForm.ticketTiers || [];
+        if (tiers.length === 0 || tiers.some((t) => !t.name.trim() || String(t.price).trim() === "" || !(Number(t.price) >= 0))) {
+            errors.ticketTiers = "Each ticket tier needs a name and a price of zero or more.";
+        }
         setEventFormErrors(errors);
         return Object.keys(errors).length === 0;
     }
@@ -712,42 +687,30 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         }
 
         try {
-            const payload = {
-                artistId: eventForm.artistId || currentUser?.id || 9,
-                eventType: eventForm.eventType,
-                title: eventForm.title,
-                description: eventForm.description,
-                eventDate: eventForm.eventDate ? new Date(eventForm.eventDate).toISOString() : new Date().toISOString(),
-                location: eventForm.location,
-                virtual: !!eventForm.virtual,
-                capacity: Number(eventForm.capacity),
-                imageUrl: eventForm.imageUrl || "",
-                status: eventForm.status || "Published",
-                reviewedAcknowledgment: true,
-            };
-
-            const res = await fetch(`${API_BASE}/api/events/${editingEventId}`, {
+            const updated = await apiRequest<EventItem>(backendAccountId, `/api/events/${editingEventId}`, {
                 method: "PUT",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-User-Id": String(backendAccountId),
-                },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({ ...eventDetails(), eventDate: eventForm.eventDate, status: eventForm.status, reviewedAcknowledgment: true }),
             });
-
-            if (!res.ok) {
-                const text = await res.text();
-                throw new Error(text || "Failed to update event on backend.");
-            }
-
-            const updated = await res.json();
-            setNotice(`Success! Event "${updated.title}" has been updated and is live on your profile.`);
+            setNotice(`Event "${updated.title}" has been updated. Status: ${statusLabel(updated.status)}.`);
             setEventSubTab("list");
             loadEvents();
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            setError(`Failed to update event: ${msg}`);
+            setError(`Failed to update event: ${errorMessage(err)}`);
         }
+    }
+
+    // Dates are sent as typed: the server stores the event's local date and time, not UTC
+    function eventDetails() {
+        return {
+            eventType: eventForm.eventType,
+            title: eventForm.title?.trim(),
+            description: eventForm.description?.trim(),
+            location: eventForm.location?.trim(),
+            virtual: !!eventForm.virtual,
+            capacity: Number(eventForm.capacity),
+            imageUrl: eventForm.imageUrl?.trim() || "",
+            ticketTiers: (eventForm.ticketTiers || []).map((t) => ({ name: t.name.trim(), price: Number(t.price) })),
+        };
     }
 
     async function submitCreateEvent() {
@@ -760,40 +723,15 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         }
 
         try {
-            const payload = {
-                artistId: currentUser?.id === 9 ? 9 : 1,
-                eventType: eventForm.eventType,
-                title: eventForm.title,
-                description: eventForm.description,
-                eventDate: eventForm.eventDate ? new Date(eventForm.eventDate).toISOString() : new Date().toISOString(),
-                location: eventForm.location,
-                virtual: !!eventForm.virtual,
-                capacity: Number(eventForm.capacity),
-                imageUrl: eventForm.imageUrl || "",
-                status: eventForm.status || "Published",
-                reviewedAcknowledgment: true,
-            };
-
-            const res = await fetch(`${API_BASE}/api/events`, {
+            const created = await apiRequest<EventItem>(backendAccountId, "/api/events", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-User-Id": String(backendAccountId),
-                },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({ ...eventDetails(), startsAt: eventForm.eventDate, saveAsDraft: eventForm.status === "DRAFT" }),
             });
-
-            if (!res.ok) {
-                throw new Error("Failed to create event on backend.");
-            }
-
-            const created = await res.json();
-            setNotice(`Event "${created.title}" successfully created and saved to database!`);
+            setNotice(`Event "${created.title}" saved. Status: ${statusLabel(created.status)}.`);
             setEventSubTab("list");
             loadEvents();
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            setError(`Failed to create event: ${msg}`);
+            setError(`Failed to create event: ${errorMessage(err)}`);
         }
     }
 
@@ -1046,59 +984,39 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         }
     }
 
-    function handlePublishPost(e: FormEvent) {
+    async function handlePublishPost(e: FormEvent) {
         e.preventDefault();
+        setError("");
+        setNotice("");
         if (!postText.trim() && mediaFiles.length === 0) {
             setError("Please write some text or attach media before publishing.");
             return;
         }
-        const newPost: Post = {
-            id: crypto.randomUUID(),
-            artistId: effectiveUser.role === "Artist" ? effectiveUser.id : undefined,
-            authorName: effectiveUser.name,
-            authorAvatar: effectiveUser.avatar,
-            text: postText.trim(),
-            public: isPublic,
-            comments: commentsAllowed,
-            createdAt: new Date().toISOString(),
-            files: mediaFiles,
-        };
-        persistStore({ ...store, posts: [newPost, ...store.posts] });
-
-        // Sync with backend API
-        fetch("http://localhost:8080/api/posts", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-User-Id": String(backendAccountId),
-            },
-            body: JSON.stringify({
-                post: {
-                    posterId: backendAccountId,
-                    postText: postText.trim(),
-                    isPublic: isPublic,
-                    commentsAllowed: commentsAllowed,
-                },
-                files: mediaFiles.map((m) => ({
-                    type: m.type,
-                    content: m.data,
-                })),
-            }),
-        }).catch(() => {});
-
-        setPostText("");
-        setMediaFiles([]);
-        setNotice("Your creative post has been published to your artist feed!");
-        if (effectiveUser.role === "Artist") {
+        setPublishing(true);
+        try {
+            await apiRequest(backendAccountId, "/api/posts", {
+                method: "POST",
+                body: JSON.stringify({
+                    post: { postText: postText.trim(), isPublic, commentsAllowed },
+                    files: mediaFiles.map((m) => ({ name: m.name, type: m.type, content: m.data })),
+                }),
+            });
+            setPostText("");
+            setMediaFiles([]);
+            setNotice("Your creative post has been published to your artist feed!");
             setTab("Artist Home");
+        } catch (err) {
+            // The draft stays in the form so nothing the artist wrote is lost
+            setError(`Your post was not published: ${errorMessage(err)}`);
+        } finally {
+            setPublishing(false);
         }
     }
 
     function loadConversations(autoSelectFirst = true) {
         if (!currentUser) return;
-        fetch(`${API_BASE}/api/conversations/user/${backendAccountId}`)
-            .then((res) => (res.ok ? res.json() : []))
-            .then((data: BackendConversation[]) => {
+        apiRequest<BackendConversation[]>(backendAccountId, `/api/conversations/user/${backendAccountId}`)
+            .then((data) => {
                 setConversations(data);
                 if (autoSelectFirst && data.length > 0 && !activeConversationId) {
                     setActiveConversationId(data[0].id);
@@ -1109,34 +1027,29 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     }
 
     function loadMessages(conversationId: number) {
-        fetch(`${API_BASE}/api/conversations/${conversationId}/messages`)
-            .then((res) => (res.ok ? res.json() : []))
-            .then((msgs: BackendMessage[]) => {
-                setActiveMessages(msgs);
-            })
-            .catch(() => {});
+        apiRequest<BackendMessage[]>(backendAccountId, `/api/conversations/${conversationId}/messages`)
+            .then(setActiveMessages)
+            .catch((err) => setError(errorMessage(err)));
     }
 
     useEffect(() => {
         let isMounted = true;
         if (tab === "Messages" && currentUser) {
-            fetch(`${API_BASE}/api/conversations/user/${backendAccountId}`)
-                .then((res) => (res.ok ? res.json() : []))
-                .then((data: BackendConversation[]) => {
+            apiRequest<BackendConversation[]>(backendAccountId, `/api/conversations/user/${backendAccountId}`)
+                .then((data) => {
                     if (!isMounted) return;
                     setConversations(data);
                     if (data.length > 0) {
                         const targetId = activeConversationId || data[0].id;
                         setActiveConversationId(targetId);
-                        fetch(`${API_BASE}/api/conversations/${targetId}/messages`)
-                            .then((res) => (res.ok ? res.json() : []))
-                            .then((msgs: BackendMessage[]) => {
+                        apiRequest<BackendMessage[]>(backendAccountId, `/api/conversations/${targetId}/messages`)
+                            .then((msgs) => {
                                 if (isMounted) setActiveMessages(msgs);
                             })
                             .catch(() => {});
                     }
                 })
-                .catch(() => {});
+                .catch((err) => { if (isMounted) setError(errorMessage(err)); });
         }
         return () => {
             isMounted = false;
@@ -1178,22 +1091,10 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                 return;
             }
 
-            const payload = {
-                senderId: backendAccountId,
-                senderName: currentUser.name,
-                recipientId,
-                recipientName,
-                messageText: text,
-            };
-
-            const res = await fetch(`${API_BASE}/api/conversations/send`, {
+            const savedMsg = await apiRequest<BackendMessage>(backendAccountId, "/api/conversations/send", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({ recipientId, recipientName, messageText: text }),
             });
-
-            if (!res.ok) throw new Error("Failed to send message.");
-            const savedMsg: BackendMessage = await res.json();
 
             setChatInput("");
             setActiveMessages((prev) => [...prev, savedMsg]);
@@ -1238,9 +1139,12 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         setSelectedArtist(null);
         setTab("Messages");
         const existing = conversations.find(
-            (c) =>
-                c.user1Name?.toLowerCase() === recipient.name.toLowerCase() ||
-                c.user2Name?.toLowerCase() === recipient.name.toLowerCase()
+            (c) => {
+                const mine = c.user1Id === backendAccountId;
+                return recipient.id
+                    ? (mine ? c.user2Id : c.user1Id) === recipient.id
+                    : (mine ? c.user2Name : c.user1Name)?.toLowerCase() === recipient.name.toLowerCase();
+            }
         );
         if (existing) {
             setActiveConversationId(existing.id);
@@ -1254,7 +1158,31 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
         }
     }
 
+    // Artists have no fan profile of their own, so show who the other person is instead of switching tabs
+    async function showMemberToArtist(user: { name: string; id?: number }) {
+        setError("");
+        try {
+            const artists = await apiRequest<Artist[]>(backendAccountId, "/api/artists");
+            const found = artists.find((a) => a.name.toLowerCase() === user.name.toLowerCase());
+            if (found) {
+                setSelectedArtist(found);
+                return;
+            }
+            const profile = await apiRequest<{ displayName: string; biography?: string; interests?: string }>(
+                backendAccountId, `/api/fan-community/profiles/${user.id}`);
+            setNotice([profile.displayName, profile.biography, profile.interests && `Interests: ${profile.interests}`]
+                .filter(Boolean).join(" · "));
+        } catch (err) {
+            setError(errorMessage(err));
+        }
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
     function handleViewProfileFromComment(user: { name: string; id?: number; role?: string }) {
+        if (currentUser?.role === "Artist") {
+            void showMemberToArtist(user);
+            return;
+        }
         if (user.role === "Artist" || sampleArtists.some((a) => a.name.toLowerCase() === user.name.toLowerCase())) {
             const found = sampleArtists.find(
                 (a) => a.name.toLowerCase() === user.name.toLowerCase() || (user.id && a.id === user.id)
@@ -1270,6 +1198,10 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
     function handleViewProfileFromChat(conv: BackendConversation) {
         const peerName = conv.user1Id === backendAccountId ? conv.user2Name : conv.user1Name;
         const peerId = conv.user1Id === backendAccountId ? conv.user2Id : conv.user1Id;
+        if (currentUser?.role === "Artist") {
+            void showMemberToArtist({ name: peerName, id: peerId });
+            return;
+        }
         const foundArtist = sampleArtists.find(
             (a) => a.name.toLowerCase() === peerName.toLowerCase() || a.id === peerId
         );
@@ -1524,13 +1456,14 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                 </div>
 
                                 <div className="panel" style={{ padding: "32px" }}>
-                                    <ArtistProfileView
-                                        artist={sampleArtists.find((a) => a.id === effectiveUser.id) || sampleArtists.find((a) => a.id === 9) || sampleArtists[8]}
+                                    {!myArtist ? <p style={{ color: "var(--muted)" }}>Loading your profile…</p> : <ArtistProfileView
+                                        key={`${myArtist.id}-${myArtist.name}`}
+                                        artist={myArtist}
                                         isModal={false}
                                         onNavigateTab={(targetTab) => setTab(targetTab)}
                                         onMessageUser={handleMessageUserFromComment}
                                         onViewUserProfile={handleViewProfileFromComment}
-                                    />
+                                    />}
                                 </div>
                             </div>
                         )}
@@ -1950,11 +1883,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                             <span
                                                                 className="pill"
                                                                 style={{
-                                                                    background: ev.status === "Published" ? "#e7f2e4" : "#f5f5ea",
-                                                                    color: ev.status === "Published" ? "#2b614c" : "#757f6b",
+                                                                    background: ev.status === "PUBLISHED" ? "#e7f2e4" : "#f5f5ea",
+                                                                    color: ev.status === "PUBLISHED" ? "#2b614c" : "#757f6b",
                                                                 }}
                                                             >
-                                                                {ev.status}
+                                                                {statusLabel(ev.status)}
                                                             </span>
                                                         </div>
 
@@ -1969,7 +1902,7 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                             <div><b>Capacity:</b> {ev.capacity} attendees</div>
                                                         </div>
 
-                                                        {!isGuest && currentUser?.role === "Artist" && (
+                                                        {ev.status !== "REMOVED" && (
                                                             <button className="primary full" onClick={() => startEditEvent(ev)}>
                                                                 Edit / Update Event ↗
                                                             </button>
@@ -2081,7 +2014,30 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                         onChange={(e) => setEventForm({ ...eventForm, imageUrl: e.target.value })}
                                                         placeholder="https://example.com/flyer.jpg"
                                                     />
+                                                    {eventFormErrors.imageUrl && <small className="field-error">{eventFormErrors.imageUrl}</small>}
                                                 </label>
+
+                                                <TicketTierEditor
+                                                    tiers={eventForm.ticketTiers || []}
+                                                    onChange={(ticketTiers) => setEventForm({ ...eventForm, ticketTiers })}
+                                                    error={eventFormErrors.ticketTiers}
+                                                />
+
+                                                {eventsList.find((ev) => ev.id === editingEventId)?.status === "DRAFT" && (
+                                                    <label className="check-label" style={{ margin: "12px 0" }}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={eventForm.status !== "DRAFT"}
+                                                            onChange={(e) => setEventForm({ ...eventForm, status: e.target.checked ? "PENDING_APPROVAL" : "DRAFT" })}
+                                                        />
+                                                        Submit this draft for admin approval
+                                                    </label>
+                                                )}
+                                                {eventsList.find((ev) => ev.id === editingEventId)?.status === "PUBLISHED" && (
+                                                    <small style={{ color: "var(--muted)" }}>
+                                                        Changing ticket tiers sends a published event back for admin approval.
+                                                    </small>
+                                                )}
 
                                                 <div className="form-actions">
                                                     <button type="button" className="btn-secondary" onClick={() => setEventSubTab("list")}>
@@ -2106,10 +2062,11 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                     <div><b>Date:</b> {eventForm.eventDate}</div>
                                                     <div><b>Location:</b> {eventForm.location} {eventForm.virtual && "(Virtual)"}</div>
                                                     <div><b>Capacity:</b> {eventForm.capacity}</div>
-                                                    <div><b>Status:</b> {eventForm.status}</div>
+                                                    <div><b>Status:</b> {statusLabel(eventForm.status)}</div>
+                                                    <div><b>Tickets:</b> {(eventForm.ticketTiers || []).map((t) => `${t.name} ($${Number(t.price).toFixed(2)})`).join(", ")}</div>
                                                 </div>
 
-                                                <div style={{ background: "white", padding: "12px", borderRadius: "8px", border: "1px solid #dbe2d4", marginBottom: "16px" }}>
+                                                <div style={{ background: "rgba(255, 255, 255, 0.04)", padding: "12px", borderRadius: "8px", border: "1px solid var(--line-strong)", marginBottom: "16px" }}>
                                                     <b style={{ fontSize: "11px", color: "var(--muted)", textTransform: "uppercase" }}>Updated Description:</b>
                                                     <p style={{ fontSize: "13px", margin: "4px 0 0" }}>{eventForm.description}</p>
                                                 </div>
@@ -2218,9 +2175,44 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 {eventFormErrors.description && <small className="field-error">{eventFormErrors.description}</small>}
                                             </label>
 
+                                            <label className="check-label" style={{ margin: "12px 0" }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={!!eventForm.virtual}
+                                                    onChange={(e) => setEventForm({ ...eventForm, virtual: e.target.checked })}
+                                                />
+                                                This is a virtual / livestreamed event (use the stream link as the location)
+                                            </label>
+
+                                            <label>
+                                                Promotional Image / Flyer URL (optional)
+                                                <input
+                                                    type="text"
+                                                    value={eventForm.imageUrl || ""}
+                                                    onChange={(e) => setEventForm({ ...eventForm, imageUrl: e.target.value })}
+                                                    placeholder="https://example.com/flyer.jpg"
+                                                />
+                                                {eventFormErrors.imageUrl && <small className="field-error">{eventFormErrors.imageUrl}</small>}
+                                            </label>
+
+                                            <TicketTierEditor
+                                                tiers={eventForm.ticketTiers || []}
+                                                onChange={(ticketTiers) => setEventForm({ ...eventForm, ticketTiers })}
+                                                error={eventFormErrors.ticketTiers}
+                                            />
+
+                                            <label className="check-label" style={{ margin: "12px 0" }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={eventForm.status === "DRAFT"}
+                                                    onChange={(e) => setEventForm({ ...eventForm, status: e.target.checked ? "DRAFT" : "PENDING_APPROVAL" })}
+                                                />
+                                                Save as a draft instead of submitting for admin approval
+                                            </label>
+
                                             <div className="form-actions">
                                                 <button type="button" className="btn-secondary" onClick={() => setEventSubTab("list")}>Cancel</button>
-                                                <button type="submit" className="primary">Create Event in Database ↗</button>
+                                                <button type="submit" className="primary">{eventForm.status === "DRAFT" ? "Save Draft" : "Submit Event ↗"}</button>
                                             </div>
                                         </form>
                                     </div>
@@ -2772,8 +2764,8 @@ function ArtistConnectWorkspaceInner({ currentUser, login, logout, currentPath, 
                                                 />
                                             </div>
 
-                                            <button type="submit" className="primary full" style={{ padding: "12px", marginTop: "12px" }}>
-                                                Publish to Artist Feed ↗
+                                            <button type="submit" disabled={publishing} className="primary full" style={{ padding: "12px", marginTop: "12px" }}>
+                                                {publishing ? "Publishing…" : "Publish to Artist Feed ↗"}
                                             </button>
                                         </form>
                                     </section>

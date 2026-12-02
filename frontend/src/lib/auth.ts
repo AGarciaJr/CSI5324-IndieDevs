@@ -375,9 +375,10 @@ export function mockAuthenticate(
 
 /**
  * Maps persona to backend UserAccount ID for header-based API authorization (X-User-Id).
+ * Account 15 is William Waweru, created by the backend's ArtistDemoSetup.
  */
 export function getBackendAccountId(user: UserPersona): number {
-    return user.role === "Fan" ? (user.id === 1 ? 1 : 5) : user.role === "Artist" ? 2 : 3;
+    return user.role === "Fan" ? (user.id === 1 ? 1 : 5) : user.role === "Artist" ? 15 : 3;
 }
 
 /**

@@ -10,6 +10,8 @@ export type Artist = {
     distanceKm?: number | null;
 };
 
+export type TicketTier = { name: string; price: number | string };
+
 export type ArtistEvent = {
     id: number;
     artistId: number;
@@ -21,7 +23,7 @@ export type ArtistEvent = {
     virtual: boolean;
     capacity: number | string;
     imageUrl?: string;
-    ticketTiers?: string;
+    ticketTiers?: TicketTier[];
     status: string;
 };
 
