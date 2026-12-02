@@ -38,32 +38,34 @@ class ConversationControllerTest {
     void testSendMessageAndCreateConversation() throws Exception {
         String json = """
                 {
-                    "senderId": 1,
-                    "senderName": "Nicholas Nolen",
-                    "recipientName": "The Riverbeds",
-                    "messageText": "Hello Riverbeds! Huge fan of your new indie track."
+                    "senderId": 5,
+                    "senderName": "Someone Else",
+                    "recipientName": "Luna Park",
+                    "messageText": "Hello Luna! Huge fan of your new indie track."
                 }
                 """;
 
+        // The sender is the signed-in account, not the one named in the body
         mockMvc.perform(post("/api/conversations/send")
+                        .header("X-User-Id", 1)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").isNotEmpty())
                 .andExpect(jsonPath("$.senderId").value(1))
-                .andExpect(jsonPath("$.recipientName").value("The Riverbeds"))
-                .andExpect(jsonPath("$.messageText").value("Hello Riverbeds! Huge fan of your new indie track."));
+                .andExpect(jsonPath("$.recipientName").value("Luna Park"))
+                .andExpect(jsonPath("$.messageText").value("Hello Luna! Huge fan of your new indie track."));
 
         // Verify conversation was created or updated in DB
         Conversation conv = conversationRepository.findByUserPair(1L, 2L).orElse(null);
         assertNotNull(conv, "Conversation should exist in DB");
-        assertEquals("Hello Riverbeds! Huge fan of your new indie track.", conv.getLastMessageText());
+        assertEquals("Hello Luna! Huge fan of your new indie track.", conv.getLastMessageText());
     }
 
     @Test
     @DisplayName("GET /api/conversations/user/{userId} - retrieves conversations with message history")
     void testGetConversationsForUser() throws Exception {
-        mockMvc.perform(get("/api/conversations/user/1"))
+        mockMvc.perform(get("/api/conversations/user/1").header("X-User-Id", 1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
                 .andExpect(jsonPath("$[0].messages", notNullValue()));
@@ -72,7 +74,7 @@ class ConversationControllerTest {
     @Test
     @DisplayName("GET /api/conversations/{conversationId}/messages - retrieves message list")
     void testGetMessagesForConversation() throws Exception {
-        mockMvc.perform(get("/api/conversations/1/messages"))
+        mockMvc.perform(get("/api/conversations/1/messages").header("X-User-Id", 2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
                 .andExpect(jsonPath("$[0].messageText", notNullValue()));
@@ -81,9 +83,10 @@ class ConversationControllerTest {
     @Test
     @DisplayName("GET /api/conversations/recipients - searches recipients by name or handle")
     void testSearchRecipients() throws Exception {
-        mockMvc.perform(get("/api/conversations/recipients").param("query", "River"))
+        mockMvc.perform(get("/api/conversations/recipients").param("query", "Luna"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
-                .andExpect(jsonPath("$[0].displayName", containsStringIgnoringCase("River")));
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].displayName", containsStringIgnoringCase("Luna")))
+                .andExpect(jsonPath("$[0].id").value(2)); // the account, not artist profile 1
     }
 }
