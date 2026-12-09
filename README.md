@@ -1,100 +1,88 @@
-# ArtistConnect – CSI5324 IndieDevs
+# ArtistConnect — CSI5324 IndieDevs
 
-ArtistConnect is a web application where independent artists share their work and events, fans discover and follow artists, and administrators review reports and verification applications.
+ArtistConnect is a full-stack web application built for **CSI 5324 (Software Engineering)** by team **IndieDevs**. It connects independent artists and fans through creator discovery, multimedia posts, live events, private messaging, and administrator moderation workflows.
 
-## What changed
+## Stack & Repository Layout
 
-- **Persistent MySQL data.** Accounts, profiles, posts and attachments, comments, events, follows, private messages, reports, and moderation outcomes are stored in MySQL. Docker Compose keeps the database in a named volume across application restarts.
-- **Real accounts and role checks.** Demo users are seeded in the database. Fans and Artists can register with a password of at least eight characters. Signed-in Administrators can create additional administrator accounts from the admin portal. Passwords are stored as salted hashes, and the backend uses the authenticated session to enforce roles, ownership, and account restrictions.
-- **Fan discovery and engagement.** Fans can search by name, style, or location, view artist profiles and upcoming events, follow and unfollow, comment, and submit reports. Nearby search shows the distance to each matching artist.
-- **Artist workspace and private messaging.** Artists can edit their profiles, publish and manage multimedia posts, manage events and comments, and apply for verification. Fans and Artists can message registered Fans and Artists. Only participants can read a private conversation.
-- **Administrator tools.** Administrators can review verification applications and reports, record decisions, remove reported content, and ban or suspend accounts. **Registered Users** lists usernames, roles, and account statuses. Restoring access requires a reason and records the administrator and previous status.
+- **`backend/`** — Java 21 / Spring Boot (`4.1.2-SNAPSHOT`) REST API with MySQL 8.4 persistence (and in-memory H2 for tests)
+- **`frontend/`** — Next.js 16 / React 19 / TypeScript web client
+- **`docker-compose.yml`** — Local stack orchestrating `database` (MySQL 8.4), `backend` (port `8080`), and `frontend` (port `3000`)
+- **`Documentation/`**, **`Deliverables/`**, **`Wiki/`** — UML/domain diagrams, use-case specs, slides, and team wiki
 
-## Run locally with Docker
+## Features
 
-### 1. Install the prerequisites
+- **Discovery & Recommendations:** Search artists by name, genre, or location (with kilometer radius/coordinate filtering for Fans), browse public artist profiles and upcoming events, and view personalized **For You** matches computed from interaction history and genre affinities (with cold-start suggestions for new accounts).
+- **Fan Community:** Register and sign in, manage fan profiles and interest visibility toggles, follow/unfollow artists, comment on posts, submit content/account reports with evidence snapshots, and track submitted report statuses.
+- **Artist Workspace:** Edit artist profiles, publish posts with image/audio/video attachments and comment/visibility settings, hide or delete comments and block/unblock commenters, create and update events (drafts, pending approval, published, physical or virtual, capacity, and USD ticket tiers), and submit verification applications upon registration.
+- **Private Messaging:** Direct conversations between registered Fans and Artists, restricted to conversation participants.
+- **Admin Moderation:** Review pending artist verification applications (**Verifications**), resolve reports and remove reported content (**Report Queue**), adjudicate ban appeals with conflict-of-interest enforcement preventing the banning admin from reviewing their own ban (**Ban Appeals**), suspend or unsuspend artists (**Artist Directory**), inspect and restore restricted accounts with audit reasons (**Registered Users**), and create additional administrator accounts.
+- **Authentication & Persistence:** Session-cookie authentication with salted PBKDF2-HMAC-SHA256 password hashing, server-side role and ownership checks, and persistent MySQL storage via the `db-data` Docker volume.
 
-Install [Git](https://git-scm.com/install/) and [Docker Desktop](https://docs.docker.com/desktop/), then open Docker Desktop and wait for the engine to start. On Windows, use Linux containers. You also need a browser and an internet connection for the first build. The containers provide Java, Node.js, and MySQL. The default demo needs no environment file.
+## Running Locally with Docker
 
-Open PowerShell, Terminal, or another shell and check that Git, Compose, and the Docker engine respond.
+### Prerequisites
 
-```sh
-git --version
-docker compose version
-docker info --format '{{.ServerVersion}}'
-```
+- Git
+- Docker and Docker Compose (ports `3000`, `8080`, and `3306` must be free; internet access is required for the first build)
 
-### 2. Get the project
-
-From the folder where you want to save the project, run:
+### Start the Stack
 
 ```sh
 git clone https://github.com/AGarciaJr/CSI5324-IndieDevs.git
 cd CSI5324-IndieDevs
-git branch --show-current
-```
-
-If your team gave you a demo branch or commit, check it out before building. Docker builds the files in your checkout, so the demo features and credentials below require a version that includes the database-backed login changes. A fresh clone only has changes that have been pushed to GitHub.
-
-### 3. Start the app
-
-Run these commands from the project folder, where `docker-compose.yml` is located.
-
-```powershell
 docker compose up --build -d
 docker compose ps
 ```
 
-The first build downloads images and dependencies and may take several minutes. In `docker compose ps`, look for `database` to be **healthy** and for `backend` and `frontend` to be **Up**. The backend may still take a few seconds to finish starting after its container comes up.
+Wait until `database` reports `healthy` and `backend` and `frontend` are `Up` (the backend may take a few seconds to finish initializing and seeding the database).
 
-### 4. Open the app and sign in
+- **Web app:** [http://localhost:3000](http://localhost:3000) (use `localhost`, as backend CORS and session cookies are configured for `http://localhost:3000`)
+- **Backend API check:** [http://localhost:8080/api/artists](http://localhost:8080/api/artists)
 
-Open [ArtistConnect](http://localhost:3000). Use the hostname `localhost`, because the backend allows browser requests from that origin. Confirm the [artist API](http://localhost:8080/api/artists) returns a JSON list. For a first login, select **Fan** on the [member sign-in page](http://localhost:3000/login), enter `fan@test.com` and `password`, then open **Discover** and search for Luna Park.
+### Lifecycle Commands
 
-### Stop, restart, or update
-
-Use `docker compose restart` to restart the stack or `docker compose stop` to pause it. The MySQL volume retains records in both cases. Sign in again after restarting the backend. Running `docker compose down -v` deletes the database volume and its records.
-
-To resume after stopping, run `docker compose up -d`. After changing branches or pulling code updates, run `docker compose up --build -d` to rebuild the images.
-
-### Troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| Docker cannot connect to the engine | Open Docker Desktop and wait until the engine is running. Run `docker info` again. |
-| Compose cannot find its configuration | Change into the cloned `CSI5324-IndieDevs` folder and run the command there. |
-| Build fails while downloading dependencies | Check internet access and retry the build. The first build needs Docker Hub, the npm registry, and Maven repositories. |
-| Port is already allocated | Check for another local server or container using ports `3000`, `8080`, or `3306`. Stop the conflicting service if it is safe to do so, then rerun Compose. |
-| The page opens but artists or sign-in fail | Use `http://localhost:3000`, check the artist API, and inspect `docker compose logs --tail 50 backend database`. |
-| A demo account cannot sign in | Check the selected role and entry point, then confirm your checkout includes the demo account changes. |
-
-## Demo accounts
-
-All listed accounts use the local demo password `password`. Select the matching role on the member sign-in page.
-
-| Role | Demo accounts | Entry point |
-| --- | --- | --- |
-| Fan | Nicholas Nolen (`fan@test.com`), Jordan Smith (`jordan@test.com`) | [Member sign-in](http://localhost:3000/login) |
-| Artist | William Waweru (`artist@test.com`), Luna Park (`luna-park`), The Juniper Collective (`juniper-collective`) | [Member sign-in](http://localhost:3000/login) |
-| Administrator | Admin Alex (`admin@test.com`), Admin Garrett (`garrett@test.com`) | [Admin portal](http://localhost:3000/admin) |
-
-Additional Artist usernames include `the-riverbeds`, `marisol-vega`, `northside-brass`, `brazos-static`, `cottonland-strings`, `miles-bennett`, `amara-studio`, `sage-and-sound`, `mateo-cruz`, `kora-lin`, and `elena-rostova`. Fans and Artists can also [register](http://localhost:3000/register) with their own credentials.
-
-## Demo walkthroughs
-
-- **Nearby search:** Sign in as a Fan and open **Discover**. For an Austin example, enter a distance of `20` km, latitude `30.2672`, and longitude `-97.7431`. Look for Luna Park and its distance. You can leave both coordinates blank if the Fan already has a saved location.
-- **Private messages:** Sign in as a Fan and open **Messages → New Conversation**. Find William Waweru and send a message. Sign in as William in a separate browser profile or private window and reply. Reopen the Fan’s Messages tab to read the reply.
-- **Verification and moderation:** Register an Artist and submit the portfolio and statement in the registration form. Sign in as an Administrator to review the application in **Verifications**. Use **Report Queue** for report decisions and **Registered Users** to inspect account statuses or restore access.
-
-## Development checks
-
-For backend tests, use JDK 21 and run the Maven wrapper from `backend`. Tests use a separate H2 database. The running demo uses MySQL.
-
-```powershell
-.\mvnw.cmd test
+```sh
+docker compose stop          # Pause containers while preserving MySQL data
+docker compose up -d         # Resume stopped containers
+docker compose restart       # Restart services (sign in again after restarting backend)
+docker compose up --build -d # Rebuild images after pulling code changes
+docker compose down -v       # Stop containers and delete the db-data volume to reset seed data
 ```
 
-On macOS and Linux, use `./mvnw test`. For frontend checks, use Node.js 20.9 or newer and run these commands from `frontend`.
+If startup or requests fail, inspect logs with `docker compose logs --tail 50 backend database`.
+
+## Demo Accounts
+
+All seeded accounts use the password `password`. Fans and Artists can also register new accounts at [`/register`](http://localhost:3000/register) (passwords must be at least 8 characters).
+
+| Role | Demo accounts | Sign-in page |
+| --- | --- | --- |
+| **Fan** | Nicholas Nolen (`fan@test.com`), Jordan Smith (`jordan@test.com`) | [`/login`](http://localhost:3000/login) |
+| **Artist** | William Waweru (`artist@test.com`), Luna Park (`luna-park`), The Juniper Collective (`juniper-collective`) | [`/login`](http://localhost:3000/login) |
+| **Administrator** | Admin Alex (`admin@test.com`), Admin Garrett (`garrett@test.com`) | [`/admin`](http://localhost:3000/admin) |
+
+Additional seeded Artist usernames: `the-riverbeds`, `marisol-vega`, `northside-brass`, `brazos-static`, `cottonland-strings`, `miles-bennett`, `amara-studio`, `sage-and-sound`, `mateo-cruz`, `kora-lin`, and `elena-rostova`.
+
+## Walkthroughs
+
+- **Nearby search:** Sign in as a Fan, open **Discover**, and search with distance `20` km, latitude `30.2672`, and longitude `-97.7431` to see Luna Park and its calculated distance. Leave coordinates blank to use the Fan's saved location.
+- **Private messaging:** Sign in as a Fan, open **Messages → New Conversation**, and message William Waweru. Sign in as `artist@test.com` in a separate browser profile or private window to reply.
+- **Verification & moderation:** Submit an Artist application at [`/register/artist`](http://localhost:3000/register/artist), then sign in at [`/admin`](http://localhost:3000/admin) to review **Verifications**, **Report Queue**, **Ban Appeals**, **Artist Directory**, and **Registered Users**.
+
+## Development Checks
+
+### Backend (`backend/`)
+
+Requires JDK 21. Runs 97 JUnit tests against an in-memory H2 database (`test` profile):
+
+```sh
+./mvnw test      # macOS / Linux
+.\mvnw.cmd test  # Windows
+```
+
+### Frontend (`frontend/`)
+
+Requires Node.js 20.9 or newer:
 
 ```sh
 npm ci
@@ -103,4 +91,12 @@ npx tsc --noEmit
 npm run build
 ```
 
-The older browser scripts in `frontend/tests` predate credential-based login. Use the demo walkthroughs above to check the current sign-in flows.
+Note: The legacy Playwright scripts in `frontend/tests/` predate session-based authentication and are not updated for the current login flow.
+
+## Team
+
+- **Garrett DeYong** — Project Manager
+- **Nicholas Nolen** — Requirements Engineer
+- **William Waweru** — Design Engineer
+- **Gan-Orgil Gantumur** — Quality Assurance Engineer
+- **Alex Garcia** — Project Librarian
